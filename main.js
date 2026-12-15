@@ -13,25 +13,25 @@ const PALETTES = {
 };
 const P = {
   seed: 1234,
-  layout: 'Architectural',
+  layout: 'Structures',
   count: 480,
-  sizeMin: 0.35,
-  sizeRange: 12,       // max/min ratio
+  sizeMin: 1.0,
+  sizeRange: 8,       // max/min ratio
   spread: 1.0,
   cubes: true, planes: true, cylinders: true, discs: true, spheres: true, rods: true, rings: false,
   palette: 'Architecture (Aiden ref)',
-  ghosts: 0.18,
+  ghosts: 0.06,
   avoid: true,
-  construction: 60,
-  constructionWeight: 0.4,
+  construction: 25,
+  constructionWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
   toneSteps: 3,
-  silhouette: 1.1,
-  depthFalloff: 0.7,
+  silhouette: 1.4,
+  depthFalloff: 0,
   interiorEdges: true,
-  edgeWeight: 0.6,
+  edgeWeight: 0.5,
   structure: true,
-  structureWeight: 0.4,
+  structureWeight: 0.5,
   fov: 40,
   fisheye: 0,
   quality: 2,
@@ -94,7 +94,7 @@ const defs={
   rings: wireOf(new THREE.TorusGeometry(0.6,0.12,6,20)),
 };
 const EDGE={};
-for(const k in defs){ GEO[k]=defs[k][0]; WIRE[k]=defs[k][1]; EDGE[k]=new THREE.EdgesGeometry(GEO[k],25); }
+for(const k in defs){ GEO[k]=defs[k][0]; WIRE[k]=new THREE.WireframeGeometry(GEO[k]); EDGE[k]=new THREE.EdgesGeometry(GEO[k],25); }
 
 // ---------- materials ----------
 const common = `
@@ -134,8 +134,9 @@ const idMat = new THREE.ShaderMaterial({
      gl_FragColor = vec4(mod(id,256.0)/255.0, floor(id/256.0)/255.0, n.x*0.5+0.5, n.y*0.5+0.5);
    }`,
 });
-const depthOnlyMat = new THREE.ShaderMaterial({ vertexShader: common, fragmentShader:`void main(){gl_FragColor=vec4(0.0);}`, colorWrite:false,
-  polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1 });
+const depthOnlyMat = new THREE.ShaderMaterial({ vertexShader: common, fragmentShader:`void main(){gl_FragColor=vec4(0.0);}`, colorWrite:false, side:THREE.DoubleSide,
+  polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4 });
+colorMat.side=THREE.DoubleSide; idMat.side=THREE.DoubleSide;
 const wireMat = new THREE.ShaderMaterial({
   vertexShader: `attribute float aId; void main(){ gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);} `,
   fragmentShader:`void main(){gl_FragColor=vec4(1.0);}`,
@@ -144,6 +145,92 @@ const wireMat = new THREE.ShaderMaterial({
 // ---------- build scene ----------
 let meshes=[], wires=[], ghostLines=[], constLines=[];
 function clearScene(){ for(const m of [...meshes,...wires,...ghostLines,...constLines]){ scene.remove(m); m.dispose&&m.dispose(); } meshes=[]; wires=[]; ghostLines=[]; constLines=[]; }
+
+// ---------- Structures layout: anchors + attached elements, axis-aligned, no small-object intersections ----------
+const BASEHALF={cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
+function makeItem(t,center,dims,axis,fills){ // dims = local [w,h,d] (h along 'axis'); returns item + world AABB
+  const bh=BASEHALF[t]; let sc;
+  if(t==='rings') sc=new THREE.Vector3(dims[0]/(2*bh[0]), dims[2]/(2*bh[1]), dims[1]/(2*bh[2])); // torus: local z is its thickness axis
+  else sc=new THREE.Vector3(dims[0]/(2*bh[0]), dims[1]/(2*bh[1]), dims[2]/(2*bh[2]));
+  const q=new THREE.Quaternion();
+  if(t==='rings'){ if(axis===1) q.setFromEuler(new THREE.Euler(Math.PI/2,0,0)); else if(axis===0) q.setFromEuler(new THREE.Euler(0,Math.PI/2,0)); }
+  else { if(axis===0) q.setFromEuler(new THREE.Euler(0,0,Math.PI/2)); else if(axis===2) q.setFromEuler(new THREE.Euler(Math.PI/2,0,0)); }
+  // world half extents
+  const lh=[dims[0]/2,dims[1]/2,dims[2]/2]; let wh;
+  if(axis===1) wh=[lh[0],lh[1],lh[2]]; else if(axis===0) wh=[lh[1],lh[0],lh[2]]; else wh=[lh[0],lh[2],lh[1]];
+  const m=new THREE.Matrix4().compose(center.clone(),q,sc);
+  return {t, m, c:fills[Math.floor(rnd()*fills.length)], ghost: rnd()<P.ghosts, min:[center.x-wh[0],center.y-wh[1],center.z-wh[2]], max:[center.x+wh[0],center.y+wh[1],center.z+wh[2]]};
+}
+function genStructures(types,fills){
+  const S=P.spread, g=0.5;
+  const snap=v=>Math.round(v/g)*g;
+  const items=[], boxes=[];
+  const overlap=(A,B,eps)=>A.min[0]<B.max[0]-eps&&A.max[0]>B.min[0]+eps&&A.min[1]<B.max[1]-eps&&A.max[1]>B.min[1]+eps&&A.min[2]<B.max[2]-eps&&A.max[2]>B.min[2]+eps;
+  const big=P.sizeMin*P.sizeRange; // largest element size
+  const anchorTypes=types.filter(t=>t==='cubes'||t==='cylinders'); const aT=anchorTypes.length?anchorTypes:types;
+  const nA=Math.max(3,Math.round(P.count*0.025));
+  const anchors=[];
+  for(let i=0;i<nA;i++){
+    const t=aT[Math.floor(rnd()*aT.length)];
+    const kind=rnd(); let dims, axis=1;
+    if(kind<0.5){ const w=snap(R(0.25,0.5)*big); dims=[w, snap(R(1.2,3.2)*big), t==='cylinders'?w:snap(R(0.25,0.5)*big)]; } // tower
+    else if(kind<0.8){ dims=[snap(R(0.2,0.35)*big), snap(R(1.5,3.5)*big), snap(R(0.2,0.35)*big)]; dims[2]=t==='cylinders'?dims[0]:dims[2]; axis=rnd()<0.5?0:2; } // beam
+    else { dims=[snap(R(0.8,1.6)*big), snap(R(0.05,0.12)*big)+0.1, snap(R(0.5,1.0)*big)]; } // slab
+    if(t==='cylinders' && kind>=0.8){ dims=[dims[0],dims[1],dims[0]]; }
+    const c=new THREE.Vector3(snap(R(-1.2,1.2)*big*S), snap(R(-1.0,1.0)*big*S), snap(R(-1.2,0.6)*big*S));
+    const it=makeItem(t,c,dims,axis,fills); it.isAnchor=true; it.axis=axis; it.dims=dims; items.push(it); anchors.push(it); boxes.push(it);
+  }
+  const N=P.count-nA; let tries=0, placed=0;
+  while(placed<N && tries<N*25){
+    tries++;
+    const parent= rnd()<0.75 ? anchors[Math.floor(rnd()*anchors.length)] : items[Math.floor(rnd()*items.length)];
+    if(parent.t==='spheres'||parent.t==='rings') continue;
+    const t=types[Math.floor(rnd()*types.length)];
+    let size=Math.min(logRand(P.sizeMin,P.sizeRange), big*0.45);
+    const pmin=parent.min, pmax=parent.max;
+    let it=null;
+    if(t==='rings' && parent.t==='cylinders'){ // collar around the cylinder along its axis
+      const ax=parent.axis; const pd=parent.dims; const r=pd[0]/2*R(1.15,1.5); const th=Math.max(0.12,r*R(0.12,0.3));
+      const c=new THREE.Vector3((pmin[0]+pmax[0])/2,(pmin[1]+pmax[1])/2,(pmin[2]+pmax[2])/2); const along=R(-0.45,0.45)*pd[1]; c.setComponent(ax,c.getComponent(ax)+snap(along));
+      it=makeItem('rings',c,[r*2,th,r*2],ax,fills); it.parentOK=parent;
+    } else {
+      // pick a face of the parent
+      const ax=Math.floor(rnd()*3); const sgn=rnd()<0.5?-1:1;
+      const o1=(ax+1)%3,o2=(ax+2)%3;
+      // element dims (local w,h,d) and its axis
+      let dims, eaxis;
+      const thin=Math.max(0.08,size*0.12);
+      switch(t){
+        case 'cubes': dims=[snap(size*R(0.4,1))||g, snap(size*R(0.4,1))||g, snap(size*R(0.4,1))||g]; eaxis=1; break;
+        case 'planes': dims=[size*R(0.6,1.2), size*R(0.6,1.2), 0.06]; eaxis=1; break; // panel parallel-ish
+        case 'cylinders': { const r=Math.max(0.15,size*R(0.15,0.35)); dims=[r*2,size*R(0.5,1.4),r*2]; eaxis=ax; break; } // protrudes from face
+        case 'discs': { const r=size*R(0.25,0.5); dims=[r*2,Math.max(0.08,r*0.15),r*2]; eaxis=ax; break; }
+        case 'rods': { dims=[thin*0.7,size*R(1,2.5),thin*0.7]; eaxis=ax; break; }
+        case 'spheres': { const r=size*R(0.2,0.4); dims=[r*2,r*2,r*2]; eaxis=1; break; }
+        case 'rings': { const r=size*R(0.2,0.4); dims=[r*2,Math.max(0.08,r*0.25),r*2]; eaxis=ax; break; }
+      }
+      if(t==='planes'){ // panel lies flat on the face (offset slightly) or stands as a fin
+        if(rnd()<0.6){ eaxis=ax; dims=[dims[0],0.06,dims[1]]; } else { eaxis=o1; }
+      }
+      // world half-extent along the face normal
+      const wh=(()=>{ const lh=[dims[0]/2,dims[1]/2,dims[2]/2]; if(eaxis===1) return [lh[0],lh[1],lh[2]]; if(eaxis===0) return [lh[1],lh[0],lh[2]]; return [lh[0],lh[2],lh[1]]; })();
+      const c=new THREE.Vector3();
+      const faceCoord=sgn>0?pmax[ax]:pmin[ax];
+      c.setComponent(ax, faceCoord + sgn*wh[ax]);
+      for(const o of [o1,o2]){ const lo=pmin[o]+wh[o], hi=pmax[o]-wh[o]; if(hi<lo) { c.setComponent(o,(pmin[o]+pmax[o])/2); } else c.setComponent(o, snap(R(lo,hi))); }
+      it=makeItem(t,c,dims,eaxis,fills); it.parentOK=parent;
+    }
+    it.axis=it.axis??(t==='rings'?undefined:undefined);
+    // collision: no overlap with anything except its parent
+    let hit=false; for(const b of boxes){ if(b===it.parentOK) continue; if(overlap(it,b,0.02)){hit=true;break;} }
+    if(hit) continue;
+    // keep away from the camera
+    const cc=new THREE.Vector3((it.min[0]+it.max[0])/2,(it.min[1]+it.max[1])/2,(it.min[2]+it.max[2])/2); if(cc.distanceTo(camera.position)<4) continue;
+    if(t==='cylinders'){ it.axis=(it.max[0]-it.min[0]>it.max[1]-it.min[1]&&it.max[0]-it.min[0]>it.max[2]-it.min[2])?0:((it.max[2]-it.min[2]>it.max[1]-it.min[1])?2:1); it.dims=[Math.min(it.max[0]-it.min[0],it.max[2]-it.min[2],it.max[1]-it.min[1]),Math.max(it.max[0]-it.min[0],it.max[1]-it.min[1],it.max[2]-it.min[2]),0]; }
+    items.push(it); boxes.push(it); placed++;
+  }
+  return {items, boxes};
+}
 
 function build(){
   clearScene();
@@ -167,6 +254,8 @@ function build(){
     return p1.clone().addScaledVector(d1,s_).distanceTo(p2.clone().addScaledVector(d2,t_)); };
   const capsuleOf=(t,pos,q,sc)=>{ const h=HALF[t].map((v,i)=>v*[sc.x,sc.y,sc.z][i]); const ord=[0,1,2].sort((a,b)=>h[b]-h[a]); const r=h[ord[1]]; const hl=Math.max(0,h[ord[0]]-r);
     const ax=new THREE.Vector3(ord[0]===0?1:0,ord[0]===1?1:0,ord[0]===2?1:0).applyQuaternion(q); return {a:pos.clone().addScaledVector(ax,-hl), b:pos.clone().addScaledVector(ax,hl), r, c:pos.clone(), R:hl+r}; };
+  let BOXES=[];
+  if(P.layout==='Structures'){ const res=genStructures(types,fills); BOXES=res.boxes; for(const o of res.items) per[o.t].push(o); } else {
   for(let i=0;i<N;i++){
     const t=types[Math.floor(rnd()*types.length)];
     const size0=sizes[i]; let tries=(P.avoid && size0<smallCut)?10:1; let placedOK=false;
@@ -219,6 +308,7 @@ function build(){
     per[t].push({m:dummy.matrix.clone(), c:fills[Math.floor(rnd()*fills.length)], ghost: rnd()<P.ghosts});
     }
   }
+  }
   let id=0;
   for(const t of types){ for(const gh of [false,true]){
     const arr=per[t].filter(o=>!!o.ghost===gh); if(!arr.length) continue;
@@ -241,7 +331,12 @@ function build(){
       const E=new THREE.LineSegments(eg,wireMat); E.frustumCulled=false; E.visible=false; scene.add(E); ghostLines.push(E); ghostLines.push(L);
     } else wires.push(L);
   } }
-  const cp=[]; for(let i=0;i<P.construction;i++){ const ax=Math.floor(rnd()*3); const a=[R(-16,16)*S,R(-16,16)*S,R(-16,4)*S]; const b=a.slice(); const len=R(10,40)*S; a[ax]-=len/2; b[ax]+=len/2; cp.push(...a,...b); }
+  const cp=[]; for(let i=0;i<P.construction;i++){
+    let a,b;
+    if(BOXES.length){ const bx=BOXES[Math.floor(rnd()*BOXES.length)]; const ax=Math.floor(rnd()*3); const o1=(ax+1)%3,o2=(ax+2)%3;
+      a=[0,0,0]; a[o1]=rnd()<0.5?bx.min[o1]:bx.max[o1]; a[o2]=rnd()<0.5?bx.min[o2]:bx.max[o2]; b=a.slice(); a[ax]=bx.min[ax]-R(40,90); b[ax]=bx.max[ax]+R(40,90); }
+    else { const ax=Math.floor(rnd()*3); a=[R(-16,16)*S,R(-16,16)*S,R(-16,4)*S]; b=a.slice(); a[ax]-=60; b[ax]+=60; }
+    cp.push(...a,...b); }
   const cg=new THREE.InstancedBufferGeometry(); cg.setAttribute('position',new THREE.Float32BufferAttribute(cp.length?cp:[0,0,0,0,0,0],3));
   cg.setAttribute('instanceMatrix',new THREE.InstancedBufferAttribute(new THREE.Matrix4().toArray(new Float32Array(16)),16)); cg.instanceCount=P.construction?1:0;
   const CL=new THREE.LineSegments(cg,wireMat); CL.frustumCulled=false; CL.visible=false; scene.add(CL); constLines=[CL];
@@ -376,7 +471,7 @@ const gui=new GUI({title:'FlowGen · Scene generator'});
 const fS=gui.addFolder('Scene');
 fS.add(P,'seed',0,99999,1).onChange(buildAll);
 fS.add({r:()=>{P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();}},'r').name('🎲 Randomize');
-fS.add(P,'layout',['Architectural','Burst','Scatter','Wall']).onChange(buildAll);
+fS.add(P,'layout',['Structures','Burst']).onChange(buildAll);
 fS.add(P,'count',20,4000,10).name('density (count)').onFinishChange(buildAll);
 fS.add(P,'sizeMin',0.05,2,0.01).name('min size').onFinishChange(buildAll);
 fS.add(P,'sizeRange',1,40,0.5).name('size range (max ÷ min)').onFinishChange(buildAll);
@@ -392,15 +487,15 @@ fC.addColor(P,'shade').name('shade / side colour').onChange(()=>needsRender=true
 for(let i=1;i<=6;i++) fC.addColor(P,'f'+i).name('fill '+i).onFinishChange(buildAll);
 fC.add(P,'toneSteps',2,5,1).name('tone steps').onChange(()=>needsRender=true);
 const fL=gui.addFolder('Lines');
-fL.add(P,'silhouette',0.5,8,0.1).name('silhouette weight').onChange(()=>needsRender=true);
-fL.add(P,'depthFalloff',0,1.5,0.05).name('thinner with distance').onChange(()=>needsRender=true);
+fL.add(P,'silhouette',0,3,0.05).name('silhouette weight').onChange(()=>needsRender=true);
+fL.add(P,'depthFalloff',0,1,0.05).name('thinner with distance').onChange(()=>needsRender=true);
 fL.add(P,'interiorEdges').name('hard edges').onChange(()=>needsRender=true);
-fL.add(P,'edgeWeight',0.5,5,0.1).name('hard edge weight').onChange(()=>needsRender=true);
-fL.add(P,'ghosts',0,0.8,0.01).name('wireframe-only objects').onFinishChange(buildAll);
-fL.add(P,'construction',0,400,5).name('construction lines').onFinishChange(buildAll);
-fL.add(P,'constructionWeight',0,2,0.05).name('overlay line weight').onChange(()=>needsRender=true);
+fL.add(P,'edgeWeight',0,1,0.05).name('hard edge weight').onChange(()=>needsRender=true);
+fL.add(P,'ghosts',0,0.15,0.005).name('wireframe-only objects').onFinishChange(buildAll);
+fL.add(P,'construction',0,60,1).name('construction lines').onFinishChange(buildAll);
+fL.add(P,'constructionWeight',0,1,0.05).name('overlay line weight').onChange(()=>needsRender=true);
 fL.add(P,'structure').name('interior structure lines').onChange(()=>needsRender=true);
-fL.add(P,'structureWeight',0,4,0.1).name('structure weight').onChange(()=>needsRender=true);
+fL.add(P,'structureWeight',0,1,0.05).name('structure weight').onChange(()=>needsRender=true);
 const fCam=gui.addFolder('Camera');
 let _lastFov=P.fov;
 fCam.add(P,'fov',10,120,1).name('perspective (FOV)').onChange(v=>{ const k=dollyFor(v)/dollyFor(_lastFov); _lastFov=v; camera.position.sub(controls.target).multiplyScalar(k).add(controls.target); camera.fov=v; camera.updateProjectionMatrix(); controls.update(); needsRender=true;});
