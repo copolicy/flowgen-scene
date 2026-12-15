@@ -21,18 +21,20 @@ const P = {
   cubes: true, planes: true, cylinders: true, discs: true, spheres: true, rods: true, rings: false,
   palette: 'Architecture (Aiden ref)',
   ghosts: 0.18,
+  avoid: true,
   construction: 60,
-  constructionWeight: 0.35,
+  constructionWeight: 0.4,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
   toneSteps: 3,
-  silhouette: 1.4,
+  silhouette: 1.1,
   depthFalloff: 0.7,
   interiorEdges: true,
-  edgeWeight: 0.7,
+  edgeWeight: 0.6,
   structure: true,
-  structureWeight: 0.5,
-  fov: 62,
-  fisheye: 0.2,
+  structureWeight: 0.4,
+  fov: 40,
+  fisheye: 0,
+  quality: 2,
   exportScale: 2,
   aspect: '4:5',
 };
@@ -56,7 +58,8 @@ wrap.appendChild(renderer.domElement);
 const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(P.fov,1,0.05,400);
 const CAM0=new THREE.Vector3(6,-20,20);
-camera.position.copy(CAM0);
+const dollyFor=f=>Math.tan(THREE.MathUtils.degToRad(62/2))/Math.tan(THREE.MathUtils.degToRad(f/2));
+camera.position.copy(CAM0).multiplyScalar(dollyFor(P.fov));
 const controls=new OrbitControls(camera,renderer.domElement);
 controls.enableDamping=true; controls.dampingFactor=0.08;
 controls.addEventListener('change',()=>needsRender=true);
@@ -155,9 +158,20 @@ function build(){
   // burst centre / axis
   const centre=new THREE.Vector3(-4*S,3*S,-6*S);
   const placedDisc=[]; // for wall packing
+  const HALF={cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
+  const sizes=[]; for(let i=0;i<N;i++) sizes.push(logRand(P.sizeMin,P.sizeRange)); sizes.sort((a,b)=>b-a);
+  const smallCut=P.sizeMin*Math.pow(P.sizeRange,0.45);
+  const caps=[];
+  const segDist=(p1,q1,p2,q2)=>{ const d1=q1.clone().sub(p1), d2=q2.clone().sub(p2), r=p1.clone().sub(p2); const a=d1.dot(d1), e=d2.dot(d2), f=d2.dot(r); let s_=0,t_=0;
+    if(a<=1e-9&&e<=1e-9) return p1.distanceTo(p2); if(a<=1e-9){ t_=THREE.MathUtils.clamp(f/e,0,1); } else { const c=d1.dot(r); if(e<=1e-9){ s_=THREE.MathUtils.clamp(-c/a,0,1);} else { const b=d1.dot(d2), den=a*e-b*b; s_= den!==0?THREE.MathUtils.clamp((b*f-c*e)/den,0,1):0; t_=(b*s_+f)/e; if(t_<0){t_=0;s_=THREE.MathUtils.clamp(-c/a,0,1);} else if(t_>1){t_=1;s_=THREE.MathUtils.clamp((b-c)/a,0,1);} } }
+    return p1.clone().addScaledVector(d1,s_).distanceTo(p2.clone().addScaledVector(d2,t_)); };
+  const capsuleOf=(t,pos,q,sc)=>{ const h=HALF[t].map((v,i)=>v*[sc.x,sc.y,sc.z][i]); const ord=[0,1,2].sort((a,b)=>h[b]-h[a]); const r=h[ord[1]]; const hl=Math.max(0,h[ord[0]]-r);
+    const ax=new THREE.Vector3(ord[0]===0?1:0,ord[0]===1?1:0,ord[0]===2?1:0).applyQuaternion(q); return {a:pos.clone().addScaledVector(ax,-hl), b:pos.clone().addScaledVector(ax,hl), r, c:pos.clone(), R:hl+r}; };
   for(let i=0;i<N;i++){
     const t=types[Math.floor(rnd()*types.length)];
-    let size=logRand(P.sizeMin,P.sizeRange);
+    const size0=sizes[i]; let tries=(P.avoid && size0<smallCut)?10:1; let placedOK=false;
+    while(tries-- > 0 && !placedOK){
+    let size=size0;
     const pos=new THREE.Vector3(); const q=new THREE.Quaternion(); const sc=new THREE.Vector3(size,size,size);
     if(P.layout==='Architectural'){
       const g=1.0*S; const snap=v=>Math.round(v/g)*g;
@@ -198,8 +212,12 @@ function build(){
       sc.setScalar(size); if(t==='cylinders') sc.set(size,size*R(0.4,4),size); if(t==='rods') sc.set(size,size*R(0.5,2),size);
     }
     if(pos.distanceTo(CAM0)<size*3+3){ continue; }
+    const cap=capsuleOf(t,pos,q,sc);
+    if(P.avoid && size0<smallCut){ let hit=false; for(const o of caps){ if(o.c.distanceTo(cap.c)>o.R+cap.R) continue; if(segDist(o.a,o.b,cap.a,cap.b)<o.r+cap.r){hit=true;break;} } if(hit) continue; }
+    caps.push(cap); placedOK=true;
     dummy.position.copy(pos); dummy.quaternion.copy(q); dummy.scale.copy(sc); dummy.updateMatrix();
     per[t].push({m:dummy.matrix.clone(), c:fills[Math.floor(rnd()*fills.length)], ghost: rnd()<P.ghosts});
+    }
   }
   let id=0;
   for(const t of types){ for(const gh of [false,true]){
@@ -267,7 +285,7 @@ const compMat=new THREE.ShaderMaterial({
      return hit;
    }
    float wire(vec2 uv, float r){
-     float m=texture2D(tWire,uv).r;
+     float m=texture2D(tWire,uv).r; if(r<0.01) return m;
      for(int i=0;i<8;i++){ float a=float(i)/8.0*6.2831853; vec2 o=vec2(cos(a),sin(a))*r/uRes; m=max(m,texture2D(tWire,uv+o).r*0.9);} 
      return m;
    }
@@ -278,13 +296,21 @@ const compMat=new THREE.ShaderMaterial({
      float z=linZ(vUv); for(int i=0;i<4;i++){ float a=float(i)*1.5708; z=min(z,linZ(vUv+vec2(cos(a),sin(a))*2.0/uRes)); }
      float k=clamp(pow(uRef/max(z,0.01),uFall),0.3,1.8);
      float L=0.0;
-     L=max(L, sil(vUv, max(uSil*uScale*k,0.6)));
+     L=max(L, sil(vUv, max(uSil*uScale*k,0.5)));
      if(uEdgeOn>0.5) L=max(L, crease(vUv, max(uEdge*uScale*k,0.5)));
-     if(uWireOn>0.5) L=max(L, wire(vUv, uWire*uScale*k)*0.95);
-     float O=texture2D(tOver,vUv).r; if(uOver>0.5){ for(int i=0;i<6;i++){ float a=float(i)*1.0472; O=max(O,texture2D(tOver,vUv+vec2(cos(a),sin(a))*(uOver-0.5)*uScale/uRes).r);} }
+     if(uWireOn>0.5) L=max(L, wire(vUv, max(uWire*uScale*k-0.5,0.0))*0.95);
+     float O=texture2D(tOver,vUv).r; float ro=max(uOver*uScale-0.5,0.0); if(ro>0.01){ for(int i=0;i<6;i++){ float a=float(i)*1.0472; O=max(O,texture2D(tOver,vUv+vec2(cos(a),sin(a))*ro/uRes).r);} }
      L=max(L,O*0.85);
      gl_FragColor=vec4(mix(col,uLine,L),1.0);
    }`,
+});
+const downMat=new THREE.ShaderMaterial({
+  uniforms:{ tSrc:{value:null}, uSrcRes:{value:new THREE.Vector2()}, uSS:{value:2} },
+  vertexShader:`varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.,1.);}`,
+  fragmentShader:`uniform sampler2D tSrc; uniform vec2 uSrcRes; uniform float uSS; varying vec2 vUv;
+   void main(){ vec3 c=vec3(0.0); float n=0.0; vec2 base=vUv*uSrcRes - vec2(uSS*0.5);
+     for(int y=0;y<4;y++){ for(int x=0;x<4;x++){ if(float(x)<uSS && float(y)<uSS){ c+=texture2D(tSrc,(base+vec2(float(x)+0.5,float(y)+0.5))/uSrcRes).rgb; n+=1.0; } } }
+     gl_FragColor=vec4(c/n,1.0); }`,
 });
 const fishMat=new THREE.ShaderMaterial({
   uniforms:{ tSrc:{value:null}, uAmt:{value:0.3}, uAspect:{value:1}, uBg:{value:new THREE.Color()} },
@@ -303,8 +329,10 @@ const fishMat=new THREE.ShaderMaterial({
    }`,
 });
 
-function setSize(w,h){ W=w;H=h; renderer.setSize(w,h,false); renderer.domElement.style.width=w+'px'; renderer.domElement.style.height=h+'px';
-  for(const rt of [rtColor,rtId,rtWire,rtComp,rtOver]) rt.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix(); needsRender=true; }
+let SS=2, IW=1, IH=1;
+function setSize(w,h,ss){ W=w;H=h; SS=ss||P.quality; const mx=renderer.capabilities.maxTextureSize||8192; while(SS>1 && Math.max(w,h)*SS>mx) SS--; IW=w*SS; IH=h*SS;
+  renderer.setSize(w,h,false); renderer.domElement.style.width=w+'px'; renderer.domElement.style.height=h+'px';
+  for(const rt of [rtColor,rtId,rtWire,rtComp,rtOver]) rt.setSize(IW,IH); camera.aspect=w/h; camera.updateProjectionMatrix(); needsRender=true; }
 
 function renderPipeline(scale=1){
   const bg=new THREE.Color(P.bg);
@@ -323,11 +351,13 @@ function renderPipeline(scale=1){
   wireMat.depthTest=false; renderer.setRenderTarget(rtOver); renderer.clear(); renderer.render(scene,camera); wireMat.depthTest=true;
   for(const l of [...ghostLines,...constLines]) l.visible=false; for(const m of meshes){ m.visible=true; m.material=colorMat; }
   // composite
-  const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=P.depthFalloff; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.constructionWeight; u.uRes.value.set(W,H);
+  const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=P.depthFalloff; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.constructionWeight; u.uRes.value.set(IW,IH);
   u.uSil.value=P.silhouette; u.uEdge.value=P.edgeWeight; u.uEdgeOn.value=P.interiorEdges?1:0; u.uWire.value=P.structureWeight; u.uWireOn.value=P.structure?1:0;
-  u.uLine.value.set(P.line); u.uBg.value.copy(bg); u.uScale.value=scale;
-  quad.material=compMat; renderer.setRenderTarget(P.fisheye>0.001?rtComp:null); renderer.render(postScene,postCam);
-  if(P.fisheye>0.001){ fishMat.uniforms.tSrc.value=rtComp.texture; fishMat.uniforms.uAmt.value=P.fisheye; fishMat.uniforms.uAspect.value=W/H; fishMat.uniforms.uBg.value.copy(bg);
+  u.uLine.value.set(P.line); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
+  quad.material=compMat; renderer.setRenderTarget(rtComp); renderer.render(postScene,postCam);
+  downMat.uniforms.tSrc.value=rtComp.texture; downMat.uniforms.uSrcRes.value.set(IW,IH); downMat.uniforms.uSS.value=SS;
+  quad.material=downMat; renderer.setRenderTarget(null); renderer.setViewport(0,0,W,H); renderer.render(postScene,postCam);
+  if(false){ fishMat.uniforms.tSrc.value=rtComp.texture; fishMat.uniforms.uAmt.value=P.fisheye; fishMat.uniforms.uAspect.value=W/H; fishMat.uniforms.uBg.value.copy(bg);
     quad.material=fishMat; renderer.setRenderTarget(null); renderer.render(postScene,postCam); }
 }
 
@@ -351,6 +381,7 @@ fS.add(P,'count',20,4000,10).name('density (count)').onFinishChange(buildAll);
 fS.add(P,'sizeMin',0.05,2,0.01).name('min size').onFinishChange(buildAll);
 fS.add(P,'sizeRange',1,40,0.5).name('size range (max ÷ min)').onFinishChange(buildAll);
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
+fS.add(P,'avoid').name('small objects avoid overlaps').onChange(buildAll);
 const fT=gui.addFolder('Shapes');
 for(const k of ['cubes','planes','cylinders','discs','spheres','rods','rings']) fT.add(P,k).onChange(buildAll);
 const fC=gui.addFolder('Colour');
@@ -371,12 +402,13 @@ fL.add(P,'constructionWeight',0,2,0.05).name('overlay line weight').onChange(()=
 fL.add(P,'structure').name('interior structure lines').onChange(()=>needsRender=true);
 fL.add(P,'structureWeight',0,4,0.1).name('structure weight').onChange(()=>needsRender=true);
 const fCam=gui.addFolder('Camera');
-fCam.add(P,'fov',15,130,1).name('perspective (FOV)').onChange(v=>{camera.fov=v;camera.updateProjectionMatrix();needsRender=true;});
-fCam.add(P,'fisheye',0,1,0.01).onChange(()=>needsRender=true);
+let _lastFov=P.fov;
+fCam.add(P,'fov',10,120,1).name('perspective (FOV)').onChange(v=>{ const k=dollyFor(v)/dollyFor(_lastFov); _lastFov=v; camera.position.sub(controls.target).multiplyScalar(k).add(controls.target); camera.fov=v; camera.updateProjectionMatrix(); controls.update(); needsRender=true;});
 fCam.add(P,'aspect',['1:1','4:5','3:4','16:9','9:16']).onChange(fit);
-fCam.add({reset:()=>{camera.position.copy(CAM0);controls.target.set(0,0,0);controls.update();}},'reset').name('reset view');
+fCam.add({reset:()=>{camera.position.copy(CAM0).multiplyScalar(dollyFor(P.fov));controls.target.set(0,0,0);controls.update();}},'reset').name('reset view');
 const fE=gui.addFolder('Export');
 fE.add(P,'exportScale',1,6,1).name('export scale (×)');
+fE.add(P,'quality',1,4,1).name('smoothness (supersample)').onChange(fit);
 fE.add({png:exportPNG},'png').name('⬇︎ Export PNG');
 
 function exportPNG(){
