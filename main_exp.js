@@ -18,6 +18,7 @@ const P = {
   stacking: 0.3, anchorOverlap: false, groundAlign: false, bridges: 4,
   depth: 2, anchorBias: 0.6, attachScale: 0.45, faceTop: 1, faceSides: 1, faceBottom: 0.4, protrusion: 0.6, fins: 0.4,
   alignCenter: 0.25, repetition: 0.25, collars: 0.8, colourInherit: 0.2, symmetry: 'None', grid: 0.5,
+  mBay: 2.2, mLevelH: 1.8, mBaysX: 7, mBaysZ: 5, mLevels: 6, mCores: 2, mCantilever: 0.35, mTaper: 0.5, mColStep: 1, mBraces: true, mBeams: true, mRooms: 0.6, mCapsules: 0.4, mServices: 0.6, mDetail: 0.5, mRailings: 0.5, mPlinth: true, mFunctional: true,
   count: 480,
   sizeMin: 1.0,
   sizeRange: 8,       // max/min ratio
@@ -308,6 +309,117 @@ function genStructures(types,fills){
   return {items, boxes};
 }
 
+// ---------- Megastructure layout: bay grid + floor levels + gravity (columns, braces) + functional colour ----------
+function genMega(types,fills){
+  const items=[], boxes=[];
+  const B=P.mBay, Hh=P.mLevelH, nx=Math.round(P.mBaysX), nz=Math.round(P.mBaysZ), L=Math.round(P.mLevels);
+  const ox=-nx*B/2, oz=-nz*B/2;
+  const pal=[P.f1,P.f2,P.f3,P.f4,P.f5,P.f6].map(c=>new THREE.Color(c||'#ffffff'));
+  const COL = P.mFunctional ? {struct:pal[4], second:pal[5], encl:[pal[0],pal[1]], core:pal[2], serv:pal[3], detail:pal[5]} : null;
+  const pick=(k)=>{ if(!COL) return fills[Math.floor(rnd()*fills.length)]; const v=COL[k]; return Array.isArray(v)? v[Math.floor(rnd()*v.length)] : v; };
+  const overlap=(A,Bb,eps)=>A.min[0]<Bb.max[0]-eps&&A.max[0]>Bb.min[0]+eps&&A.min[1]<Bb.max[1]-eps&&A.max[1]>Bb.min[1]+eps&&A.min[2]<Bb.max[2]-eps&&A.max[2]>Bb.min[2]+eps;
+  const free=(it,ex=[])=>{ for(const b of boxes){ if(ex.includes(b)) continue; if(overlap(it,b,0.01)) return false; } return true; };
+  const add=(it,role)=>{ it.role=role; it.ghost=false; items.push(it); boxes.push(it); return it; };
+  const box=(x0,y0,z0,x1,y1,z1,role,t='cubes')=>makeItem(t,new THREE.Vector3((x0+x1)/2,(y0+y1)/2,(z0+z1)/2),[x1-x0,y1-y0,z1-z0],1,fills,pick(role));
+  const gx=i=>ox+i*B, gz=j=>oz+j*B;
+  const slabT=Math.max(0.08,B*0.09), colW=Math.max(0.06,B*0.07), beamH=B*0.1;
+  // plinth
+  if(P.mPlinth){ const m=B*0.5; add(box(gx(0)-m,-B*0.25,gz(0)-m,gx(nx)+m,0,gz(nz)+m,'struct'),'plinth'); }
+  // cores
+  const cores=[]; const coreSet=new Set();
+  for(let k=0;k<P.mCores;k++){ for(let t=0;t<20;t++){ const i=Math.floor(rnd()*nx), j=Math.floor(rnd()*nz); const key=i+','+j; if(coreSet.has(key)) continue;
+      const h=(L+1)*Hh*R(0.85,1.15); const ins=B*0.08; const round=types.includes('cylinders')&&rnd()<0.35;
+      const it=makeItem(round?'cylinders':'cubes',new THREE.Vector3(gx(i)+B/2,h/2,gz(j)+B/2),[B-2*ins,h,B-2*ins],1,fills,pick('core'));
+      add(it,'core'); cores.push({i,j,it,h}); coreSet.add(key); break; } }
+  // levels
+  let prev=null; const levels=[];
+  const inRect=(r,i,j)=>r&&i>=r.i0&&i<r.i1&&j>=r.j0&&j<r.j1;
+  for(let l=1;l<=L;l++){
+    let r;
+    if(!prev){ const w=Math.max(2,Math.round(nx*R(0.6,1))), d=Math.max(2,Math.round(nz*R(0.6,1))); const i0=Math.floor(rnd()*(nx-w+1)), j0=Math.floor(rnd()*(nz-d+1)); r={i0,i1:i0+w,j0,j1:j0+d}; }
+    else { // stay mostly over the level below; optionally cantilever 1 bay
+      const sh=()=> (rnd()<P.mCantilever? (rnd()<0.5?-1:1) : 0);
+      r={i0:prev.i0+ (rnd()<0.5?sh():Math.floor(rnd()*2)), i1:prev.i1+ (rnd()<0.5?sh():-Math.floor(rnd()*2)), j0:prev.j0+(rnd()<0.5?sh():Math.floor(rnd()*2)), j1:prev.j1+(rnd()<0.5?sh():-Math.floor(rnd()*2))};
+      r.i0=Math.max(0,r.i0); r.j0=Math.max(0,r.j0); r.i1=Math.min(nx,r.i1); r.j1=Math.min(nz,r.j1);
+      if(r.i1-r.i0<1||r.j1-r.j0<1) break;
+      if(rnd()<P.mTaper*0.5 && r.i1-r.i0>2){ if(rnd()<0.5) r.i0++; else r.i1--; }
+    }
+    const y=l*Hh;
+    const slab=add(box(gx(r.i0),y-slabT,gz(r.j0),gx(r.i1),y,gz(r.j1),'struct'),'slab');
+    // edge beams (secondary structure) under the slab perimeter
+    if(P.mBeams){ const bw=colW*0.9;
+      add(box(gx(r.i0),y-slabT-beamH,gz(r.j0),gx(r.i1),y-slabT,gz(r.j0)+bw,'second'),'beam');
+      add(box(gx(r.i0),y-slabT-beamH,gz(r.j1)-bw,gx(r.i1),y-slabT,gz(r.j1),'second'),'beam'); }
+    // columns: every grid node of this slab that has something under it; braces for cantilevered nodes
+    const below=prev; const roomsBelow=(levels[levels.length-1]||{}).rooms||[];
+    const step=Math.max(1,Math.round(P.mColStep));
+    for(let i=r.i0;i<=r.i1;i+=step) for(let j=r.j0;j<=r.j1;j+=step){
+      const nx_=gx(i), nz_=gz(j);
+      const supported = !below || [[i-1,j-1],[i,j-1],[i-1,j],[i,j]].some(([a,b])=>inRect(below,a,b));
+      const inRoom=roomsBelow.some(R_=>nx_>R_.min[0]&&nx_<R_.max[0]&&nz_>R_.min[2]&&nz_<R_.max[2]);
+      const inCore=cores.some(c=>nx_>=c.it.min[0]-1e-3&&nx_<=c.it.max[0]+1e-3&&nz_>=c.it.min[2]-1e-3&&nz_<=c.it.max[2]+1e-3);
+      if(inRoom||inCore) continue;
+      const y0=(l-1)*Hh, y1=y-slabT-(P.mBeams?beamH:0);
+      const cx=Math.min(Math.max(nx_,gx(r.i0)+colW/2),gx(r.i1)-colW/2), cz=Math.min(Math.max(nz_,gz(r.j0)+colW/2),gz(r.j1)-colW/2);
+      if(supported){ const c=box(cx-colW/2,y0,cz-colW/2,cx+colW/2,y1,cz+colW/2,'struct'); if(free(c,[slab])) add(c,'column'); }
+      else if(P.mBraces && below){ // brace back to the nearest supported node below
+        const bi=Math.min(Math.max(i,below.i0),below.i1), bj=Math.min(Math.max(j,below.j0),below.j1);
+        const a=new THREE.Vector3(cx,y1,cz), b=new THREE.Vector3(Math.min(Math.max(gx(bi),gx(below.i0)+colW/2),gx(below.i1)-colW/2), y0+ (y1-y0)*0.15, Math.min(Math.max(gz(bj),gz(below.j0)+colW/2),gz(below.j1)-colW/2));
+        if(a.distanceTo(b)>B*0.3) addBrace(a,b,colW*0.7,pick('second'));
+      }
+    }
+    // enclosures (rooms) on this slab, aligned to the bay grid
+    const rooms=[];
+    const nr=Math.round(P.mRooms*((r.i1-r.i0)*(r.j1-r.j0))/3+rnd());
+    for(let k=0;k<nr;k++){ const w=1+Math.floor(rnd()*Math.min(3,r.i1-r.i0)), d=1+Math.floor(rnd()*Math.min(3,r.j1-r.j0));
+      const i0=r.i0+Math.floor(rnd()*(r.i1-r.i0-w+1)), j0=r.j0+Math.floor(rnd()*(r.j1-r.j0-d+1)); const ins=B*0.14;
+      const top = (l<L)? (y+Hh-slabT-(P.mBeams?beamH:0)-0.02) : y+Hh*R(0.6,1.1);
+      const it=box(gx(i0)+ins,y,gz(j0)+ins,gx(i0+w)-ins,top,gz(j0+d)-ins,'encl');
+      if(free(it,[slab])){ add(it,'room'); rooms.push(it); } }
+    levels.push({r,y,slab,rooms}); prev=r;
+  }
+  // capsules plugged into cores
+  for(const c of cores){ const n=Math.round(P.mCapsules*L*0.6); for(let k=0;k<n;k++){ const l=1+Math.floor(rnd()*L); const y=l*Hh;
+      const face=Math.floor(rnd()*4); const w=B*R(0.55,0.8), h=Hh*R(0.55,0.85), d=B*R(0.5,0.9); const cx=(c.it.min[0]+c.it.max[0])/2, cz=(c.it.min[2]+c.it.max[2])/2;
+      let x0,x1,z0,z1; if(face===0){x0=c.it.max[0];x1=x0+d;z0=cz-w/2;z1=cz+w/2;} else if(face===1){x1=c.it.min[0];x0=x1-d;z0=cz-w/2;z1=cz+w/2;} else if(face===2){z0=c.it.max[2];z1=z0+d;x0=cx-w/2;x1=cx+w/2;} else {z1=c.it.min[2];z0=z1-d;x0=cx-w/2;x1=cx+w/2;}
+      const it=box(x0,y+0.05,z0,x1,y+0.05+h,z1,'encl'); if(free(it,[c.it])) add(it,'capsule'); } }
+  // services: vertical risers on cores + horizontal runs under slabs
+  if(P.mServices>0){ const pr=Math.max(0.04,B*0.05);
+    for(const c of cores){ if(rnd()>P.mServices+0.2) continue; const fx=rnd()<0.5; const off=pr+0.01;
+      const x=fx? c.it.max[0]+off : (c.it.min[0]+c.it.max[0])/2+R(-0.25,0.25)*B, z=fx? (c.it.min[2]+c.it.max[2])/2+R(-0.25,0.25)*B : c.it.max[2]+off;
+      const it=makeItem('cylinders',new THREE.Vector3(x,c.h/2,z),[pr*2,c.h,pr*2],1,fills,pick('serv')); if(free(it,[c.it])) add(it,'pipe'); }
+    for(const lv of levels){ if(rnd()>P.mServices) continue; const r=lv.r; const yy=lv.y-slabT-(P.mBeams?beamH:0)-pr-0.01;
+      const j=r.j0+Math.floor(rnd()*(r.j1-r.j0)); const z=gz(j)+B*R(0.3,0.7); const len=(r.i1-r.i0)*B;
+      const it=makeItem('cylinders',new THREE.Vector3(gx(r.i0)+len/2,yy,z),[pr*2,len,pr*2],0,fills,pick('serv')); if(free(it,[])) add(it,'pipe'); } }
+  // roof detail (tertiary): tanks, vents, masts on top surfaces
+  const tops=[...levels.slice(-2).map(l=>l.slab), ...levels.flatMap(l=>l.rooms)];
+  const nd=Math.round(P.mDetail*tops.length*3);
+  for(let k=0;k<nd;k++){ const t=tops[Math.floor(rnd()*tops.length)]; if(!t) break; const q=B/4; const sx=t.min[0]+q*Math.round(R(0.5,(t.max[0]-t.min[0])/q-0.5)), sz=t.min[2]+q*Math.round(R(0.5,(t.max[2]-t.min[2])/q-0.5));
+    const kind=rnd(); let it;
+    if(kind<0.4 && types.includes('cylinders')){ const rr=q*R(0.5,1.2), h=q*R(1,3); it=makeItem('cylinders',new THREE.Vector3(sx,t.max[1]+h/2,sz),[rr*2,h,rr*2],1,fills,pick('detail')); }
+    else if(kind<0.8){ const w=q*R(0.6,1.6), h=q*R(0.4,1.2), d=q*R(0.6,1.6); it=makeItem('cubes',new THREE.Vector3(sx,t.max[1]+h/2,sz),[w,h,d],1,fills,pick('detail')); }
+    else { const h=Hh*R(0.8,2.2); it=makeItem('rods',new THREE.Vector3(sx,t.max[1]+h/2,sz),[q*0.18,h,q*0.18],1,fills,pick('second')); }
+    if(free(it,[t])) add(it,'detail'); }
+  // railings (human scale) on open slab edges
+  if(P.mRailings>0) for(const lv of levels){ if(rnd()>P.mRailings) continue; const r=lv.r; const y=lv.y; const ph=B*0.22, pw=Math.max(0.025,B*0.018);
+    const side=Math.floor(rnd()*4); const along= side<2 ? 0 : 2; const len= along===0 ? (r.i1-r.i0)*B : (r.j1-r.j0)*B;
+    const z= side===0? gz(r.j0)+pw : side===1? gz(r.j1)-pw : null, x= side===2? gx(r.i0)+pw : side===3? gx(r.i1)-pw : null;
+    const n=Math.max(2,Math.round(len/(B*0.4)));
+    for(let k=0;k<=n;k++){ const u=k/n*len; const px= along===0? gx(r.i0)+u : x, pz= along===0? z : gz(r.j0)+u;
+      const it=makeItem('rods',new THREE.Vector3(Math.min(Math.max(px,gx(r.i0)+pw),gx(r.i1)-pw),y+ph/2,Math.min(Math.max(pz,gz(r.j0)+pw),gz(r.j1)-pw)),[pw,ph,pw],1,fills,pick('second')); if(free(it,[lv.slab])) add(it,'rail'); }
+    const rail= along===0 ? makeItem('rods',new THREE.Vector3(gx(r.i0)+len/2,y+ph+pw/2,z),[pw,len,pw],0,fills,pick('second')) : makeItem('rods',new THREE.Vector3(x,y+ph+pw/2,gz(r.j0)+len/2),[pw,len,pw],2,fills,pick('second'));
+    if(free(rail,[])) add(rail,'rail'); }
+  function addBrace(a,b,th,col){ const d=b.clone().sub(a); const len=d.length(); const mid=a.clone().add(b).multiplyScalar(0.5);
+    const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.clone().normalize()); const bh=BASEHALF.rods;
+    const m=new THREE.Matrix4().compose(mid,q,new THREE.Vector3(th/(2*bh[0]),len/(2*bh[1]),th/(2*bh[2])));
+    const it={t:'rods',m,center:mid,dims:[th,len,th],axis:1,c:col,ghost:false,min:[Math.min(a.x,b.x)-th/2,Math.min(a.y,b.y)-th/2,Math.min(a.z,b.z)-th/2],max:[Math.max(a.x,b.x)+th/2,Math.max(a.y,b.y)+th/2,Math.max(a.z,b.z)+th/2],brace:true};
+    it.role='brace'; items.push(it); }
+  fixCoplanar(items.filter(i=>!i.brace));
+  // recentre vertically around origin so the existing camera frames it
+  const ymid=(L*Hh)/2; for(const it of items){ it.m=new THREE.Matrix4().makeTranslation(0,-ymid,0).multiply(it.m); it.min[1]-=ymid; it.max[1]-=ymid; if(it.center) it.center.y-=ymid; }
+  return {items, boxes};
+}
+
 function build(){
   clearScene();
   rnd=mulberry32(P.seed>>>0);
@@ -331,7 +443,7 @@ function build(){
   const capsuleOf=(t,pos,q,sc)=>{ const h=HALF[t].map((v,i)=>v*[sc.x,sc.y,sc.z][i]); const ord=[0,1,2].sort((a,b)=>h[b]-h[a]); const r=h[ord[1]]; const hl=Math.max(0,h[ord[0]]-r);
     const ax=new THREE.Vector3(ord[0]===0?1:0,ord[0]===1?1:0,ord[0]===2?1:0).applyQuaternion(q); return {a:pos.clone().addScaledVector(ax,-hl), b:pos.clone().addScaledVector(ax,hl), r, c:pos.clone(), R:hl+r}; };
   let BOXES=[]; window.__boxes=[];
-  if(P.layout==='Structures'){ const res=genStructures(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items) per[o.t].push(o); } else {
+  if(P.layout==='Megastructure'){ const res=genMega(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items){ (per[o.t]||(per[o.t]=[])).push(o);} } else if(P.layout==='Structures'){ const res=genStructures(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items) per[o.t].push(o); } else {
   for(let i=0;i<N;i++){
     const t=types[Math.floor(rnd()*types.length)];
     const size0=sizes[i]; let tries=(P.avoid && size0<smallCut)?10:1; let placedOK=false;
@@ -386,7 +498,7 @@ function build(){
   }
   }
   let id=0;
-  for(const t of types){ for(const gh of [false,true]){
+  for(const t of Object.keys(per)){ for(const gh of [false,true]){
     const arr=per[t].filter(o=>!!o.ghost===gh); if(!arr.length) continue;
     const g=GEO[t].clone(); const w=WIRE[t].clone();
     const col=new Float32Array(arr.length*3), ids=new Float32Array(arr.length);
@@ -553,12 +665,32 @@ const gui=new GUI({title:'FlowGen · Scene generator · EXPERIMENTAL'});
 const fS=gui.addFolder('Scene');
 fS.add(P,'seed',0,99999,1).onChange(buildAll);
 fS.add({r:()=>{P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();}},'r').name('🎲 Randomize');
-fS.add(P,'layout',['Structures']).onChange(buildAll);
+fS.add(P,'layout',['Structures','Megastructure']).onChange(()=>{ window.__megaFresh=true; buildAll(); frameScene(); });
 fS.add(P,'count',20,4000,10).name('density (count)').onFinishChange(buildAll);
 fS.add(P,'sizeMin',0.05,2,0.01).name('min size').onFinishChange(buildAll);
 fS.add(P,'sizeRange',1,40,0.5).name('size range (max ÷ min)').onFinishChange(buildAll);
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
 fS.add(P,'avoid').name('small objects avoid overlaps').onChange(buildAll);
+const fM=gui.addFolder('Megastructure (layout)');
+const om=()=>{ if(P.layout==='Megastructure') buildAll(); };
+fM.add(P,'mBay',0.8,5,0.1).name('bay size (module)').onFinishChange(om);
+fM.add(P,'mLevelH',0.8,4,0.1).name('level height').onFinishChange(om);
+fM.add(P,'mBaysX',2,14,1).name('bays wide').onFinishChange(om);
+fM.add(P,'mBaysZ',2,14,1).name('bays deep').onFinishChange(om);
+fM.add(P,'mLevels',1,14,1).name('levels').onFinishChange(om);
+fM.add(P,'mCores',0,6,1).name('cores (circulation)').onFinishChange(om);
+fM.add(P,'mCantilever',0,1,0.05).name('cantilevers').onFinishChange(om);
+fM.add(P,'mTaper',0,1,0.05).name('taper upward').onFinishChange(om);
+fM.add(P,'mColStep',1,3,1).name('column every n bays').onFinishChange(om);
+fM.add(P,'mBraces').name('diagonal braces').onChange(om);
+fM.add(P,'mBeams').name('edge beams').onChange(om);
+fM.add(P,'mRooms',0,2,0.05).name('enclosures').onFinishChange(om);
+fM.add(P,'mCapsules',0,2,0.05).name('capsules on cores').onFinishChange(om);
+fM.add(P,'mServices',0,1,0.05).name('services (pipes)').onFinishChange(om);
+fM.add(P,'mDetail',0,2,0.05).name('roof detail').onFinishChange(om);
+fM.add(P,'mRailings',0,1,0.05).name('railings (human scale)').onFinishChange(om);
+fM.add(P,'mPlinth').name('ground plinth').onChange(om);
+fM.add(P,'mFunctional').name('colour by function').onChange(om);
 const fX=gui.addFolder('Structure (experimental)');
 const ox=()=>buildAll();
 const fA=fX.addFolder('Anchors (large masses)');
@@ -630,13 +762,13 @@ function exportPNG(){
   renderer.domElement.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`flowgen-scene_${P.layout}_seed${P.seed}_${w0*s}x${h0*s}.png`; a.click(); setSize(w0,h0); fit(); });
 }
 window.addEventListener('keydown',e=>{ if(e.key==='r'||e.key==='R'){ P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll(); }});
-window.__P=P; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
+window.__P=P; window.__frame=()=>{window.__megaFresh=true; frameScene();}; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
 
 // ---------- loop ----------
 let needsRender=true;
 function tick(){ requestAnimationFrame(tick); if(controls.update()) needsRender=true; if(needsRender){ renderPipeline(1); needsRender=false; } }
 function frameScene(){ const B=window.__boxes||[]; if(!B.length) return; const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9]; for(const b of B) for(let i=0;i<3;i++){mn[i]=Math.min(mn[i],b.min[i]);mx[i]=Math.max(mx[i],b.max[i]);}
   const c=new THREE.Vector3((mn[0]+mx[0])/2,(mn[1]+mx[1])/2,(mn[2]+mx[2])/2); const r=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])/2;
-  const dir=camera.position.clone().sub(controls.target).normalize(); const d=r/Math.sin(THREE.MathUtils.degToRad(camera.fov/2))*0.85;
+  const dir=(P.layout==='Megastructure'&&window.__megaFresh)? new THREE.Vector3(0.95,0.75,1.15).normalize() : camera.position.clone().sub(controls.target).normalize(); window.__megaFresh=false; const d=r/Math.sin(THREE.MathUtils.degToRad(camera.fov/2))*(P.layout==='Megastructure'?1.0:0.85);
   controls.target.copy(c); camera.position.copy(c).addScaledVector(dir,d); controls.update(); needsRender=true; }
 fit(); buildAll(); frameScene(); tick();
