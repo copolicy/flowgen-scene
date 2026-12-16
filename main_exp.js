@@ -18,7 +18,7 @@ const P = {
   stacking: 0.3, anchorOverlap: false, groundAlign: false, bridges: 4,
   depth: 2, anchorBias: 0.6, attachScale: 0.45, faceTop: 1, faceSides: 1, faceBottom: 0.4, protrusion: 0.6, fins: 0.4,
   alignCenter: 0.25, repetition: 0.25, collars: 0.8, colourInherit: 0.2, symmetry: 'None', grid: 0.5,
-  mBay: 2.2, mLevelH: 1.8, mBaysX: 4, mBaysZ: 3, mLevels: 6, mCores: 2, mCantilever: 0.35, mTaper: 0.5, mColStep: 1, mBraces: true, mBeams: true, mRooms: 0.6, mCapsules: 0.4, mServices: 0.6, mDetail: 0.5, mRailings: 0.5, mPlinth: false, mFunctional: true, mClusters: 4, mBridges: 5, mSpread: 0.75, mUnfinished: 0.4, mExo: 0.55,
+  mBay: 2.2, mLevelH: 1.8, mBaysX: 4, mBaysZ: 3, mLevels: 6, mCores: 2, mCantilever: 0.35, mTaper: 0.5, mColStep: 1, mBraces: true, mBeams: true, mRooms: 0.6, mCapsules: 0.4, mServices: 0.6, mDetail: 0.5, mRailings: 0.5, mPlinth: false, mFunctional: true, mClusters: 4, mBridges: 8, mSpread: 0.75, mUnfinished: 0.4, mExo: 0.15, mTree: 0.9, mBranch: 0.5, mOverhang: 0.6, mPlanVariety: 0.5, mColumns: 0.5, mPierce: 0.7, mRamps: 0.45, mScaleJump: 0.35, mOtherTypes: 0.35,
   count: 480,
   sizeMin: 1.0,
   sizeRange: 8,       // max/min ratio
@@ -401,6 +401,80 @@ function genMega(types,fills){
     roofDetail({min:[gx(0),0,gz(0)],max:[gx(nx),yTop,gz(nz)]},3);
     return {kind:'exo',levels,core:null};
   }
+  function addPlank(a,b,w,t,col,role){ const d=b.clone().sub(a); const len=d.length(); const up=d.clone().normalize(); let side=new THREE.Vector3().crossVectors(up,new THREE.Vector3(0,1,0)); if(side.lengthSq()<1e-6) side.set(1,0,0); side.normalize(); const nrm=new THREE.Vector3().crossVectors(side,up).normalize();
+    const bh=BASEHALF.cubes; const mid=a.clone().add(b).multiplyScalar(0.5); const m=new THREE.Matrix4().makeBasis(side.clone().multiplyScalar(w/(2*bh[0])),up.clone().multiplyScalar(len/(2*bh[1])),nrm.clone().multiplyScalar(t/(2*bh[2]))); m.setPosition(mid);
+    items.push({t:'cubes',m,center:mid,dims:[w,len,t],axis:1,c:col,ghost:false,brace:true,role,min:[Math.min(a.x,b.x)-w/2,Math.min(a.y,b.y)-w/2,Math.min(a.z,b.z)-w/2],max:[Math.max(a.x,b.x)+w/2,Math.max(a.y,b.y)+w/2,Math.max(a.z,b.z)+w/2]}); }
+  // stairs or ramp from parent slab top (r at y) up to child slab edge (c at ny)
+  function connectFloors(r,c,y,ny,ps,cs){ const run=Math.max(B*0.8,(ny-y)*R(0.9,1.4)); const wdt=B*0.32; const opts=[];
+    if(c.x0-r.x0>=run+wdt) opts.push({ax:0,dir:-1,edge:c.x0}); if(r.x1-c.x1>=run+wdt) opts.push({ax:0,dir:1,edge:c.x1}); if(c.z0-r.z0>=run+wdt) opts.push({ax:2,dir:-1,edge:c.z0}); if(r.z1-c.z1>=run+wdt) opts.push({ax:2,dir:1,edge:c.z1});
+    if(!opts.length) return; const o=opts[Math.floor(rnd()*opts.length)]; const lo= o.ax===0? Math.max(c.z0,r.z0)+wdt : Math.max(c.x0,r.x0)+wdt, hi= o.ax===0? Math.min(c.z1,r.z1)-wdt : Math.min(c.x1,r.x1)-wdt; if(hi<lo) return; const across=lo+(hi-lo)*rnd();
+    const top=o.edge, bot=o.edge+o.dir*run; const P3=(along,yy)=> o.ax===0? new THREE.Vector3(along,yy,across) : new THREE.Vector3(across,yy,along);
+    if(rnd()<0.5 && has('cubes')){ // stairs: axis-aligned steps
+      const n=Math.max(4,Math.round((ny-y)/(B*0.12))); const sr=run/n, sh=(ny-slabT-y)/n; let ok=true; const st=[];
+      for(let k=0;k<n;k++){ const a0=bot-o.dir*sr*k, a1=a0-o.dir*sr; const yy0=y, yy1=y+sh*(k+1); const lo2=Math.min(a0,a1), hi2=Math.max(a0,a1);
+        const it= o.ax===0? box(lo2,yy1-sh,across-wdt/2,hi2,yy1,across+wdt/2,'second') : box(across-wdt/2,yy1-sh,lo2,across+wdt/2,yy1,hi2,'second'); if(!free(it,[ps,cs])) { ok=false; break; } st.push(it); }
+      if(ok) for(const it of st){ it.role='stair'; it.ghost=false; items.push(it); boxes.push(it); } }
+    else addPlank(P3(bot,y+0.01),P3(top,ny-slabT*0.5),wdt,slabT*0.6,pick('serv'),'ramp'); }
+  // Speculative "tree" structure: floors grow upward from a seed slab, branching, overhanging, sparse irregular supports
+  function treeCluster(cx,cz,nx,nz,L,yb){ const levels=[]; const snap=v=>Math.round(v/(B/2))*(B/2); let budget=Math.round(L*P.mBranch*3+L);
+    const jump=rnd()<P.mScaleJump; const seedW=snap(Math.max(B*1.5,nx*B*R(0.6,1)*(jump?1.8:1))), seedD=snap(Math.max(B*1.5,nz*B*R(0.6,1)*(jump?1.8:1)));
+    const root={x0:cx-seedW/2,x1:cx+seedW/2,z0:cz-seedD/2,z1:cz+seedD/2};
+    const mkSlab=(r,y)=>{ const it=box(r.x0,y-slabT,r.z0,r.x1,y,r.z1,'struct'); if(!free(it)) return null; add(it,'slab'); it.ghost=false; levels.push({y,box:it}); return it; };
+    const post=(x,z,y0,y1,fat,ox0,ox1,oz0,oz1)=>{ const w=fat? B*R(0.25,0.4) : colW; for(let t=0;t<8;t++){ const it= (fat&&has('cylinders'))? cyl(x,y0,z,w/2,y1,'second') : box(x-w/2,y0,z-w/2,x+w/2,y1,z+w/2,'struct'); if(free(it)){ add(it,'post'); it.ghost=false; return; } if(ox0===undefined) return; x=ox0+w+rnd()*(ox1-ox0-2*w); z=oz0+w+rnd()*(oz1-oz0-2*w); } };
+    const rooms=(r,y,top)=>{ const area=(r.x1-r.x0)*(r.z1-r.z0)/(B*B); const n=Math.round(P.mRooms*area*0.35+rnd()*0.7); const out=[];
+      for(let k=0;k<n;k++){ const w=snap(R(B*0.7,Math.min(B*2,r.x1-r.x0))), d=snap(R(B*0.7,Math.min(B*2,r.z1-r.z0))); if(w<B*0.4||d<B*0.4) continue; const x0=r.x0+snap(R(0,Math.max(0,r.x1-r.x0-w))), z0=r.z0+snap(R(0,Math.max(0,r.z1-r.z0-d)));
+        const ins=B*0.08; const h=Math.min(top-y-0.04, Hh*R(0.5,0.95)); const it=(has('cylinders')&&rnd()<0.3)? cyl((x0*2+w)/2,y,(z0*2+d)/2,Math.min(w,d)/2-ins,y+h,'encl') : box(x0+ins,y,z0+ins,x0+w-ins,y+h,z0+d-ins,'encl'); if(free(it)) { add(it,'room'); out.push(it);} } return out; };
+    function grow(r,y,depth,curParent){ if(depth>=L || budget--<=0) return;
+      const nKids = rnd()<P.mBranch*0.6 && (r.x1-r.x0)>B*2 ? 2+(rnd()<0.3?1:0) : 1;
+      const H= rnd()<0.15? Hh*2 : Hh;
+      for(let k=0,att=0;k<nKids && att<nKids*6;att++){
+        const pw=r.x1-r.x0, pd=r.z1-r.z0; const shrink= nKids>1? R(0.4,0.65) : R(0.6,1.15);
+        let w=snap(Math.max(B, pw*shrink)), d=snap(Math.max(B, pd*(nKids>1?R(0.5,1):R(0.6,1.15))));
+        const ov=P.mOverhang; let x0, z0;
+        if(nKids>1){ const slot=pw/nKids; x0=snap(r.x0+slot*k+R(-ov,ov)*w*0.4); } else x0=snap(r.x0+R(-ov*0.6,0.6)*w*0.5+(pw-w)*rnd());
+        z0=snap(r.z0+(pd-d)*rnd()+R(-ov,ov)*d*0.35);
+        const c={x0,x1:x0+w,z0,z1:z0+d}; const ny=y+H;
+        // must overlap parent
+        const ox0=Math.max(c.x0,r.x0), ox1=Math.min(c.x1,r.x1), oz0=Math.max(c.z0,r.z0), oz1=Math.min(c.z1,r.z1);
+        if(ox1-ox0<B*0.4||oz1-oz0<B*0.4) continue;
+        const s=mkSlab(c,ny); if(!s) continue; k++;
+        // L/T wing at the same level
+        if(rnd()<P.mPlanVariety){ const side=Math.floor(rnd()*4); const ww=snap(R(B,w*0.8)), wd=snap(R(B,d*0.9)); let wr;
+          if(side===0) wr={x0:c.x1,x1:c.x1+ww,z0:c.z0+snap((d-wd)*rnd()),z1:0}; else if(side===1) wr={x0:c.x0-ww,x1:c.x0,z0:c.z0+snap((d-wd)*rnd()),z1:0}; else if(side===2) wr={z0:c.z1,z1:c.z1+wd,x0:c.x0+snap((w-ww)*rnd()),x1:0}; else wr={z0:c.z0-wd,z1:c.z0,x0:c.x0+snap((w-ww)*rnd()),x1:0};
+          if(side<2) wr.z1=wr.z0+wd; else wr.x1=wr.x0+ww;
+          const ws=mkSlab(wr,ny); if(ws){ rooms(wr,ny,ny+Hh-slabT); if(P.mBraces){ const ex= side===0? wr.x1-colW : side===1? wr.x0+colW : (wr.x0+wr.x1)/2, ez= side===2? wr.z1-colW : side===3? wr.z0+colW : (wr.z0+wr.z1)/2; const bx=Math.min(Math.max(ex,r.x0+colW),r.x1-colW), bz=Math.min(Math.max(ez,r.z0+colW),r.z1-colW); const a=new THREE.Vector3(ex,ny-slabT,ez), b=new THREE.Vector3(bx,y+0.02,bz); if(a.distanceTo(b)>B*0.4) addRot('rods',a,b,colW*0.8,pick('second'),'brace'); } } }
+        // sparse supports in the overlap
+        const np= rnd()<0.18 ? 1 : Math.max(1,Math.round(P.mColumns*R(1,4)));
+        if(np===1 && rnd()<0.6){ post((ox0+ox1)/2,(oz0+oz1)/2,y,ny-slabT,true,ox0,ox1,oz0,oz1); }
+        else for(let p=0;p<np;p++){ const px=ox0+colW+rnd()*(ox1-ox0-2*colW), pz=oz0+colW+rnd()*(oz1-oz0-2*colW); post(px,pz,y,ny-slabT,false,ox0,ox1,oz0,oz1); }
+        // braces under overhangs
+        if(P.mBraces){ for(const [ex,ez,in_] of [[c.x0,(c.z0+c.z1)/2,c.x0<r.x0-B*0.3],[c.x1,(c.z0+c.z1)/2,c.x1>r.x1+B*0.3],[(c.x0+c.x1)/2,c.z0,c.z0<r.z0-B*0.3],[(c.x0+c.x1)/2,c.z1,c.z1>r.z1+B*0.3]]){ if(!in_) continue;
+            const bx=Math.min(Math.max(ex,r.x0+colW),r.x1-colW), bz=Math.min(Math.max(ez,r.z0+colW),r.z1-colW); const exx=Math.min(Math.max(ex,c.x0+colW),c.x1-colW), ezz=Math.min(Math.max(ez,c.z0+colW),c.z1-colW);
+            addRot('rods',new THREE.Vector3(exx,ny-slabT,ezz),new THREE.Vector3(bx,y+H*0.25,bz),colW*0.8,pick('second'),'brace'); } }
+        if(rnd()<P.mRamps) connectFloors(r,c,y,ny,curParent,s);
+        grow(c,ny,depth+1,s);
+        rooms(c,ny,ny+Hh-slabT);
+      }
+    }
+    const s0=mkSlab(root,yb); if(!s0) return {kind:'tree',levels,core:null};
+    // optional underside: hanging volume / pilotis below the seed
+    if(rnd()<0.5){ const w=snap(R(B,seedW*0.6)), d=snap(R(B,seedD*0.6)); const x0=root.x0+snap((seedW-w)*rnd()), z0=root.z0+snap((seedD-d)*rnd()); const it=box(x0,yb-slabT-Hh*R(0.5,0.9),z0,x0+w,yb-slabT,z0+d,'encl'); if(free(it)) add(it,'hang'); }
+    grow(root,yb,1,s0);
+    rooms(root,yb,yb+Hh-slabT);
+    // piercing volumes: a cylinder/prism punching up through several floors
+    const nP=Math.round(P.mPierce*(1+rnd()*1.5));
+    for(let k=0;k<nP;k++){ const base=levels[Math.floor(rnd()*Math.max(1,levels.length-1))]; if(!base) break; const b=base.box; const x=snap(R(b.min[0]+B*0.4,b.max[0]-B*0.4)), z=snap(R(b.min[2]+B*0.4,b.max[2]-B*0.4)); const rr=B*R(0.22,0.42);
+      const pierced=levels.filter(l=>l.y>base.y && l.box.min[0]<x-rr && l.box.max[0]>x+rr && l.box.min[2]<z-rr && l.box.max[2]>z+rr);
+      const h=Hh*R(2.6,3.6); const it=(has('cylinders')&&rnd()<0.65)? cyl(x,base.y,z,rr,base.y+h,'core') : box(x-rr,base.y,z-rr,x+rr,base.y+h,z+rr,'core');
+      const ignore=[b,...levels.map(l=>l.box)]; if(free(it,ignore)){ add(it,'pierce'); it.ghost=false; } }
+    // scale jump: a tiny tower on the biggest slab
+    if(jump || rnd()<P.mScaleJump*0.5){ const big=levels.reduce((m,l)=>{ const a=(l.box.max[0]-l.box.min[0])*(l.box.max[2]-l.box.min[2]); return a>m.a?{a,l}:m; },{a:0,l:null}).l;
+      if(big){ const b=big.box; const tw=B*R(0.4,0.6), th=Hh*R(0.35,0.5); let x=R(b.min[0]+tw,b.max[0]-tw), z=R(b.min[2]+tw,b.max[2]-tw); let y=big.y; const n=4+Math.floor(rnd()*5); let prevS=b;
+        for(let k=0;k<n;k++){ const sz=tw*R(0.8,1.3); const it=box(x-sz/2,y,z-sz/2,x+sz/2,y+th*0.85,z+sz/2,k%3===2?'core':'encl'); if(!free(it,[prevS])) break; add(it,'mini'); it.ghost=false; const sl=box(x-sz*0.7,y+th*0.85,z-sz*0.7,x+sz*0.7,y+th*0.85+slabT*0.5,z+sz*0.7,'struct'); if(!free(sl,[it])) break; add(sl,'mini'); sl.ghost=false; prevS=sl; y+=th*0.85+slabT*0.5; x+=R(-0.15,0.15)*tw; z+=R(-0.15,0.15)*tw; }
+        if(has('rods')){ const mh=Hh*R(0.6,1.2); const m=makeItem('rods',new THREE.Vector3(x,y+mh/2,z),[B*0.03,mh,B*0.03],1,fills,pick('second')); if(free(m,[prevS])) add(m,'mast'); } } }
+    const tops=levels.slice(-3); for(const t of tops) roofDetail(t.box,1+Math.floor(rnd()*2));
+    return {kind:'tree',levels,core:null};
+  }
   function roofDetail(t,n){ for(let k=0;k<n;k++){ const q=B/4; const sx=t.min[0]+q*Math.round(R(0.5,(t.max[0]-t.min[0])/q-0.5)), sz=t.min[2]+q*Math.round(R(0.5,(t.max[2]-t.min[2])/q-0.5)); const kind=rnd(); let it;
       if(kind<0.35&&has('cylinders')){ const rr=q*R(0.5,1.2), h=q*R(1,3); it=cyl(sx,t.max[1],sz,rr,t.max[1]+h,'detail'); }
       else if(kind<0.55&&has('spheres')){ const rr=q*R(0.6,1.2); it=makeItem('spheres',new THREE.Vector3(sx,t.max[1]+rr,sz),[rr*2,rr*2,rr*2],1,fills,pick('detail')); }
@@ -411,7 +485,7 @@ function genMega(types,fills){
   // ---- place clusters on a loose ring with gaps, at different base levels ----
   const N=Math.round(P.mClusters); const placed=[];
   for(let c=0;c<N;c++){
-    let style = c===0 ? 'frame' : ['frame','round','capsule'][Math.floor(rnd()*3)]; if(style==='frame' && rnd()<P.mExo) style='exo';
+    let style = c===0 ? 'frame' : (rnd()<P.mOtherTypes? (rnd()<0.5?'round':'capsule') : 'frame'); if(style==='frame' && rnd()<P.mExo) style='exo';
     const L=Math.max(2,Math.round(P.mLevels*R(0.45,1.2)));
     const nx=2+Math.floor(rnd()*Math.max(1,P.mBaysX-1)), nz=2+Math.floor(rnd()*Math.max(1,P.mBaysZ-1));
     const foot = (style==='frame'||style==='exo')? Math.max(nx,nz)*B+B : style==='round'? B*R(1.6,2.4)*2 : B*3;
@@ -420,7 +494,7 @@ function genMega(types,fills){
       ok=placed.every(p=>Math.hypot(p.cx-cx,p.cz-cz)>(p.foot+foot)/2+B*1.2); }
     if(!ok) continue;
     const yb=(Math.floor(rnd()*5)-2)*Hh*(P.mPlinth?0:1);
-    let cl; if(style==='exo') cl=exoCluster(cx,cz,Math.max(nx,3),Math.max(2,nz),L,yb); else if(style==='frame') cl=frameCluster(cx,cz,nx,nz,L,yb); else if(style==='round') cl=roundCluster(cx,cz,B*R(1.6,2.4),L,yb); else cl=capsuleCluster(cx,cz,L,yb);
+    let cl; if(style==='frame' && rnd()<P.mTree) cl=treeCluster(cx,cz,nx,nz,Math.max(4,L),yb); else if(style==='exo') cl=exoCluster(cx,cz,Math.max(nx,3),Math.max(2,nz),L,yb); else if(style==='frame') cl=frameCluster(cx,cz,nx,nz,L,yb); else if(style==='round') cl=roundCluster(cx,cz,B*R(1.6,2.4),L,yb); else cl=capsuleCluster(cx,cz,L,yb);
     cl.cx=cx; cl.cz=cz; cl.foot=foot; clusters.push(cl); placed.push({cx,cz,foot});
   }
   // ---- bridges / tubes between clusters at shared levels ----
@@ -706,7 +780,16 @@ fM.add(P,'mClusters',1,8,1).name('structures').onFinishChange(om);
 fM.add(P,'mBridges',0,20,1).name('bridges / tubes between').onFinishChange(om);
 fM.add(P,'mSpread',0.4,2.5,0.05).name('spacing').onFinishChange(om);
 fM.add(P,'mUnfinished',0,1,0.05).name('unfinished / fragments').onFinishChange(om);
+fM.add(P,'mOtherTypes',0,1,0.05).name('mix: round towers + capsule stacks').onFinishChange(om);
 fM.add(P,'mExo',0,1,0.05).name('enclosed + exoskeleton (Pompidou)').onFinishChange(om);
+fM.add(P,'mTree',0,1,0.05).name('speculative (grown) vs. regular frame').onFinishChange(om);
+fM.add(P,'mBranch',0,1,0.05).name('branching floors').onFinishChange(om);
+fM.add(P,'mOverhang',0,1.5,0.05).name('overhang').onFinishChange(om);
+fM.add(P,'mPlanVariety',0,1,0.05).name('L / T floor plans').onFinishChange(om);
+fM.add(P,'mColumns',0,1.5,0.05).name('support posts').onFinishChange(om);
+fM.add(P,'mPierce',0,2,0.05).name('volumes piercing floors').onFinishChange(om);
+fM.add(P,'mRamps',0,1,0.05).name('stairs + ramps').onFinishChange(om);
+fM.add(P,'mScaleJump',0,1,0.05).name('scale jumps (tiny tower, huge slab)').onFinishChange(om);
 fM.add(P,'mBay',0.8,5,0.1).name('bay size (module)').onFinishChange(om);
 fM.add(P,'mLevelH',0.8,4,0.1).name('level height').onFinishChange(om);
 fM.add(P,'mBaysX',2,10,1).name('max bays wide (frame)').onFinishChange(om);
