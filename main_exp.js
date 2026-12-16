@@ -18,7 +18,7 @@ const P = {
   stacking: 0.3, anchorOverlap: false, groundAlign: false, bridges: 4,
   depth: 2, anchorBias: 0.6, attachScale: 0.45, faceTop: 1, faceSides: 1, faceBottom: 0.4, protrusion: 0.6, fins: 0.4,
   alignCenter: 0.25, repetition: 0.25, collars: 0.8, colourInherit: 0.2, symmetry: 'None', grid: 0.5,
-  mBay: 2.2, mLevelH: 1.8, mBaysX: 4, mBaysZ: 3, mLevels: 6, mCores: 2, mCantilever: 0.35, mTaper: 0.5, mColStep: 1, mBraces: true, mBeams: true, mRooms: 0.6, mCapsules: 0.4, mServices: 0.6, mDetail: 0.5, mRailings: 0.5, mPlinth: false, mFunctional: true, mClusters: 4, mBridges: 5, mSpread: 0.75, mUnfinished: 0.4,
+  mBay: 2.2, mLevelH: 1.8, mBaysX: 4, mBaysZ: 3, mLevels: 6, mCores: 2, mCantilever: 0.35, mTaper: 0.5, mColStep: 1, mBraces: true, mBeams: true, mRooms: 0.6, mCapsules: 0.4, mServices: 0.6, mDetail: 0.5, mRailings: 0.5, mPlinth: false, mFunctional: true, mClusters: 4, mBridges: 5, mSpread: 0.75, mUnfinished: 0.4, mExo: 0.55,
   count: 480,
   sizeMin: 1.0,
   sizeRange: 8,       // max/min ratio
@@ -373,6 +373,34 @@ function genMega(types,fills){
     if(has('rods')){ const mh=Hh*R(1.5,3); add(makeItem('rods',new THREE.Vector3(cx,yb+h+mh/2,cz),[B*0.06,mh,B*0.06],1,fills,pick('second')),'mast'); }
     return {kind:'capsule',levels,core};
   }
+  function addRot(t,a,b,th,col,role){ const d=b.clone().sub(a); const len=d.length(); const mid=a.clone().add(b).multiplyScalar(0.5);
+    const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.clone().normalize()); const bh=BASEHALF[t];
+    const m=new THREE.Matrix4().compose(mid,q,new THREE.Vector3(th/(2*bh[0]),len/(2*bh[1]),th/(2*bh[2])));
+    items.push({t,m,center:mid,dims:[th,len,th],axis:1,c:col,ghost:false,brace:true,role,min:[Math.min(a.x,b.x)-th/2,Math.min(a.y,b.y)-th/2,Math.min(a.z,b.z)-th/2],max:[Math.max(a.x,b.x)+th/2,Math.max(a.y,b.y)+th/2,Math.max(a.z,b.z)+th/2]}); }
+  // Pompidou-style: solid enclosed volume, structure + services worn on the outside
+  function exoCluster(cx,cz,nx,nz,L,yb){ const ox=cx-nx*B/2, oz=cz-nz*B/2; const gx=i=>ox+i*B, gz=j=>oz+j*B; const e=B*0.38, cw=colW*1.1; const levels=[];
+    const y0=yb-Hh*0.35, yTop=yb+L*Hh;
+    for(let l=0;l<L;l++){ const y=yb+l*Hh;
+      const slab=add(box(gx(0)-e-cw,y-slabT,gz(0)-e-cw,gx(nx)+e+cw,y,gz(nz)+e+cw,'struct'),'slab'); slab.ghost=false;
+      const vol=add(box(gx(0),y,gz(0),gx(nx),y+Hh-slabT,gz(nz),'encl'),'wall'); vol.ghost=false;
+      levels.push({y,box:slab}); }
+    add(box(gx(0)-e-cw,yTop-slabT,gz(0)-e-cw,gx(nx)+e+cw,yTop,gz(nz)+e+cw,'struct'),'roof').ghost=false;
+    const col=(x,z)=>{ const c=box(x-cw/2,y0,z-cw/2,x+cw/2,yTop+Hh*0.3,z+cw/2,'second'); c.role='exo'; c.ghost=false; items.push(c); boxes.push(c); };
+    for(let i=0;i<=nx;i++){ col(gx(i),gz(0)-e); col(gx(i),gz(nz)+e); }
+    for(let j=1;j<nz;j++){ col(gx(0)-e,gz(j)); col(gx(nx)+e,gz(j)); }
+    if(P.mBraces) for(let l=0;l<L;l++){ const y=yb+l*Hh; for(let i=0;i<nx;i++){ if(rnd()>0.55) continue; for(const z of [gz(0)-e, gz(nz)+e]){ if(rnd()<0.5) continue;
+        addRot('rods',new THREE.Vector3(gx(i),y,z),new THREE.Vector3(gx(i+1),y+Hh-slabT,z),cw*0.55,pick('second'),'brace');
+        addRot('rods',new THREE.Vector3(gx(i+1),y,z),new THREE.Vector3(gx(i),y+Hh-slabT,z),cw*0.55,pick('second'),'brace'); } } }
+    const sv=[pal[3],pal[0],pal[2],pal[5]]; const side=rnd()<0.5?1:-1; const zf= side>0? gz(nz)+e*2.1 : gz(0)-e*2.1;
+    const nr=2+Math.floor(rnd()*3);
+    for(let k=0;k<nr;k++){ const x=gx(0)+B*(0.5+k*R(0.7,1.1)); if(x>gx(nx)-B*0.3) break; const r=B*R(0.08,0.16);
+      const it=makeItem('cylinders',new THREE.Vector3(x,(y0+yTop)/2,zf),[r*2,yTop-y0,r*2],1,fills,P.mFunctional? sv[k%sv.length] : pick('serv')); add(it,'riser').ghost=false; }
+    if(has('cylinders') && rnd()<0.8){ const zf2= side>0? gz(0)-e*2.2 : gz(nz)+e*2.2; const steps=Math.min(L-1,3);
+      for(let s=0;s<steps;s++){ const y=yb+s*Hh; const xa= s%2===0? gx(0)+B*0.3 : gx(nx)-B*0.3, xb= s%2===0? gx(nx)-B*0.3 : gx(0)+B*0.3;
+        addRot('cylinders',new THREE.Vector3(xa,y+Hh*0.2,zf2),new THREE.Vector3(xb,y+Hh*1.2,zf2),B*0.32,P.mFunctional?pal[2]:pick('core'),'escalator'); } }
+    roofDetail({min:[gx(0),0,gz(0)],max:[gx(nx),yTop,gz(nz)]},3);
+    return {kind:'exo',levels,core:null};
+  }
   function roofDetail(t,n){ for(let k=0;k<n;k++){ const q=B/4; const sx=t.min[0]+q*Math.round(R(0.5,(t.max[0]-t.min[0])/q-0.5)), sz=t.min[2]+q*Math.round(R(0.5,(t.max[2]-t.min[2])/q-0.5)); const kind=rnd(); let it;
       if(kind<0.35&&has('cylinders')){ const rr=q*R(0.5,1.2), h=q*R(1,3); it=cyl(sx,t.max[1],sz,rr,t.max[1]+h,'detail'); }
       else if(kind<0.55&&has('spheres')){ const rr=q*R(0.6,1.2); it=makeItem('spheres',new THREE.Vector3(sx,t.max[1]+rr,sz),[rr*2,rr*2,rr*2],1,fills,pick('detail')); }
@@ -383,16 +411,16 @@ function genMega(types,fills){
   // ---- place clusters on a loose ring with gaps, at different base levels ----
   const N=Math.round(P.mClusters); const placed=[];
   for(let c=0;c<N;c++){
-    const style = c===0 ? 'frame' : ['frame','round','capsule'][Math.floor(rnd()*3)];
+    let style = c===0 ? 'frame' : ['frame','round','capsule'][Math.floor(rnd()*3)]; if(style==='frame' && rnd()<P.mExo) style='exo';
     const L=Math.max(2,Math.round(P.mLevels*R(0.45,1.2)));
     const nx=2+Math.floor(rnd()*Math.max(1,P.mBaysX-1)), nz=2+Math.floor(rnd()*Math.max(1,P.mBaysZ-1));
-    const foot = style==='frame'? Math.max(nx,nz)*B : style==='round'? B*R(1.6,2.4)*2 : B*3;
+    const foot = (style==='frame'||style==='exo')? Math.max(nx,nz)*B+B : style==='round'? B*R(1.6,2.4)*2 : B*3;
     let cx=0,cz=0,ok=false;
     for(let t=0;t<60&&!ok;t++){ const a=rnd()*Math.PI*2, d=(c===0?0:R(0.8,1.6)*foot+ B*2)*P.mSpread; cx=Math.round((Math.cos(a)*d)/B)*B; cz=Math.round((Math.sin(a)*d)/B)*B;
       ok=placed.every(p=>Math.hypot(p.cx-cx,p.cz-cz)>(p.foot+foot)/2+B*1.2); }
     if(!ok) continue;
     const yb=(Math.floor(rnd()*5)-2)*Hh*(P.mPlinth?0:1);
-    let cl; if(style==='frame') cl=frameCluster(cx,cz,nx,nz,L,yb); else if(style==='round') cl=roundCluster(cx,cz,B*R(1.6,2.4),L,yb); else cl=capsuleCluster(cx,cz,L,yb);
+    let cl; if(style==='exo') cl=exoCluster(cx,cz,Math.max(nx,3),Math.max(2,nz),L,yb); else if(style==='frame') cl=frameCluster(cx,cz,nx,nz,L,yb); else if(style==='round') cl=roundCluster(cx,cz,B*R(1.6,2.4),L,yb); else cl=capsuleCluster(cx,cz,L,yb);
     cl.cx=cx; cl.cz=cz; cl.foot=foot; clusters.push(cl); placed.push({cx,cz,foot});
   }
   // ---- bridges / tubes between clusters at shared levels ----
@@ -678,6 +706,7 @@ fM.add(P,'mClusters',1,8,1).name('structures').onFinishChange(om);
 fM.add(P,'mBridges',0,20,1).name('bridges / tubes between').onFinishChange(om);
 fM.add(P,'mSpread',0.4,2.5,0.05).name('spacing').onFinishChange(om);
 fM.add(P,'mUnfinished',0,1,0.05).name('unfinished / fragments').onFinishChange(om);
+fM.add(P,'mExo',0,1,0.05).name('enclosed + exoskeleton (Pompidou)').onFinishChange(om);
 fM.add(P,'mBay',0.8,5,0.1).name('bay size (module)').onFinishChange(om);
 fM.add(P,'mLevelH',0.8,4,0.1).name('level height').onFinishChange(om);
 fM.add(P,'mBaysX',2,10,1).name('max bays wide (frame)').onFinishChange(om);
