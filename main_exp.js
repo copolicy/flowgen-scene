@@ -26,7 +26,7 @@ const P = {
   palette: 'Architecture (Aiden ref)',
   ghosts: 0.06,
   avoid: true,
-  construction: 25,
+  construction: 25, constOcclude: false, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
   constructionWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
   toneSteps: 3,
@@ -60,7 +60,7 @@ const renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:tr
 renderer.setPixelRatio(1); renderer.outputColorSpace=THREE.LinearSRGBColorSpace;
 wrap.appendChild(renderer.domElement);
 const scene=new THREE.Scene();
-const camera=new THREE.PerspectiveCamera(P.fov,1,0.05,400);
+const camera=new THREE.PerspectiveCamera(P.fov,1,0.1,3000);
 const CAM0=new THREE.Vector3(6,-20,20);
 const dollyFor=f=>Math.tan(THREE.MathUtils.degToRad(62/2))/Math.tan(THREE.MathUtils.degToRad(f/2));
 camera.position.copy(CAM0).multiplyScalar(dollyFor(P.fov));
@@ -164,6 +164,31 @@ function makeItem(t,center,dims,axis,fills,color){ // dims = local [w,h,d] (h al
   const m=new THREE.Matrix4().compose(center.clone(),q,sc);
   return {t, m, center:center.clone(), dims:dims.slice(), axis, c: color||fills[Math.floor(rnd()*fills.length)], ghost: rnd()<P.ghosts,
     min:[center.x-wh[0],center.y-wh[1],center.z-wh[2]], max:[center.x+wh[0],center.y+wh[1],center.z+wh[2]]};
+}
+// ---------- coplanar check: overlapping volumes sharing a face plane flicker (z-fighting). Pull the smaller piece's face in a hair. ----------
+function shrinkFace(it,k,side,d){
+  const ext=it.max[k]-it.min[k]; if(ext<=d*2) return false;
+  const s=(ext-d)/ext, oldc=(it.min[k]+it.max[k])/2;
+  if(side<0) it.min[k]+=d; else it.max[k]-=d;
+  const newc=(it.min[k]+it.max[k])/2; const c=it.center?it.center.clone():new THREE.Vector3((it.min[0]+it.max[0])/2,(it.min[1]+it.max[1])/2,(it.min[2]+it.max[2])/2); c.setComponent(k,oldc);
+  const sv=[1,1,1]; sv[k]=s;
+  const nc=c.clone(); nc.setComponent(k,c.getComponent(k)+(newc-oldc));
+  it.m=new THREE.Matrix4().makeTranslation(nc.x,nc.y,nc.z).multiply(new THREE.Matrix4().makeScale(sv[0],sv[1],sv[2])).multiply(new THREE.Matrix4().makeTranslation(-c.x,-c.y,-c.z)).multiply(it.m);
+  it.center=nc; return true;
+}
+function fixCoplanar(items){
+  const EPS=1e-4; let fixed=0; const vol=o=>(o.max[0]-o.min[0])*(o.max[1]-o.min[1])*(o.max[2]-o.min[2]);
+  for(let pass=0;pass<2;pass++){
+  for(let i=0;i<items.length;i++) for(let j=i+1;j<items.length;j++){
+    const A=items[i],B=items[j]; let ov=true;
+    for(let k=0;k<3;k++){ if(!(A.min[k]<B.max[k]-EPS && A.max[k]>B.min[k]+EPS)){ov=false;break;} }
+    if(!ov) continue;
+    const Sm=vol(A)<=vol(B)?A:B, Lg=Sm===A?B:A;
+    for(let k=0;k<3;k++){ const d=Math.max(0.006,(Sm.max[k]-Sm.min[k])*0.008);
+      if(Math.abs(Sm.min[k]-Lg.min[k])<d) { if(shrinkFace(Sm,k,-1,d)) fixed++; }
+      if(Math.abs(Sm.max[k]-Lg.max[k])<d) { if(shrinkFace(Sm,k,1,d)) fixed++; } }
+  } }
+  window.__coplanarFixed=fixed; return fixed;
 }
 function genStructures(types,fills){
   const S=P.compactness, g=P.grid;
@@ -279,6 +304,7 @@ function genStructures(types,fills){
       const cp=makeItem(it.t,c,it.dims,it.axis,fills,it.c); cp.ghost=it.ghost; let clash=false; for(const b of [...boxes,...add]){ if(b===it) continue; if(overlap(cp,b,0.02) && !(it.isAnchor && b.isAnchor)){clash=true;break;} } if(!clash) add.push(cp); } }
     items.push(...add); boxes.push(...add);
   }
+  fixCoplanar(items);
   return {items, boxes};
 }
 
@@ -384,12 +410,12 @@ function build(){
   const cp=[]; for(let i=0;i<P.construction;i++){
     let a,b;
     if(BOXES.length){ const bx=BOXES[Math.floor(rnd()*BOXES.length)]; const ax=Math.floor(rnd()*3); const o1=(ax+1)%3,o2=(ax+2)%3;
-      a=[0,0,0]; a[o1]=rnd()<0.5?bx.min[o1]:bx.max[o1]; a[o2]=rnd()<0.5?bx.min[o2]:bx.max[o2]; b=a.slice(); a[ax]=bx.min[ax]-R(40,90); b[ax]=bx.max[ax]+R(40,90); }
-    else { const ax=Math.floor(rnd()*3); a=[R(-16,16)*S,R(-16,16)*S,R(-16,4)*S]; b=a.slice(); a[ax]-=60; b[ax]+=60; }
-    cp.push(...a,...b); }
+      a=[0,0,0]; a[o1]=rnd()<0.5?bx.min[o1]:bx.max[o1]; a[o2]=rnd()<0.5?bx.min[o2]:bx.max[o2]; b=a.slice(); a[ax]=bx.min[ax]-R(250,600); b[ax]=bx.max[ax]+R(250,600); }
+    else { const ax=Math.floor(rnd()*3); a=[R(-16,16)*S,R(-16,16)*S,R(-16,4)*S]; b=a.slice(); a[ax]-=400; b[ax]+=400; }
+    const NSEG=48; for(let q=0;q<NSEG;q++){ const t0=q/NSEG,t1=(q+1)/NSEG; cp.push(a[0]+(b[0]-a[0])*t0,a[1]+(b[1]-a[1])*t0,a[2]+(b[2]-a[2])*t0, a[0]+(b[0]-a[0])*t1,a[1]+(b[1]-a[1])*t1,a[2]+(b[2]-a[2])*t1); } }
   const cg=new THREE.InstancedBufferGeometry(); cg.setAttribute('position',new THREE.Float32BufferAttribute(cp.length?cp:[0,0,0,0,0,0],3));
   cg.setAttribute('instanceMatrix',new THREE.InstancedBufferAttribute(new THREE.Matrix4().toArray(new Float32Array(16)),16)); cg.instanceCount=P.construction?1:0;
-  const CL=new THREE.LineSegments(cg,wireMat); CL.frustumCulled=false; CL.visible=false; scene.add(CL); constLines=[CL];
+  const CL=new THREE.LineSegments(cg,(typeof constMat!=='undefined'&&constMat)||wireMat); CL.renderOrder=2; CL.frustumCulled=false; CL.visible=false; scene.add(CL); constLines=[CL];
   needsRender=true;
 }
 // wireMat must read instanceMatrix as attribute (mat4 from 4 vec4 attributes)
@@ -397,6 +423,7 @@ wireMat.vertexShader = `attribute vec4 iM0; attribute vec4 iM1; attribute vec4 i
  void main(){ mat4 m=mat4(iM0,iM1,iM2,iM3); gl_Position = projectionMatrix*modelViewMatrix*m*vec4(position,1.0);} `;
 // patch: split mat4 attribute into 4 vec4 attributes for the lines
 const _origBuild=build;
+var constMat=wireMat.clone();
 
 // ---------- render targets & post ----------
 let W=1000,H=1000;
@@ -409,10 +436,10 @@ const postScene=new THREE.Scene(); const postCam=new THREE.OrthographicCamera(-1
 const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2)); postScene.add(quad);
 const compMat=new THREE.ShaderMaterial({
   uniforms:{ tCol:{value:null}, tId:{value:null}, tWire:{value:null}, tOver:{value:null}, uOver:{value:0.35}, uRes:{value:new THREE.Vector2()},
-    uSil:{value:3}, uEdge:{value:1.2}, uEdgeOn:{value:1}, uWire:{value:0.8}, uWireOn:{value:1}, uLine:{value:new THREE.Color()}, uBg:{value:new THREE.Color()}, uScale:{value:1}, tDepth:{value:null}, uNear:{value:0.05}, uFar:{value:400}, uRef:{value:20}, uFall:{value:0.6} },
+    uSil:{value:3}, uEdge:{value:1.2}, uEdgeOn:{value:1}, uWire:{value:0.8}, uWireOn:{value:1}, uLine:{value:new THREE.Color()}, uBg:{value:new THREE.Color()}, uScale:{value:1}, tDepth:{value:null}, uNear:{value:0.1}, uFar:{value:3000}, uRef:{value:20}, uFall:{value:0.6}, uOutline:{value:0}, uOutCol:{value:new THREE.Color()} },
   vertexShader:`varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.,1.);}`,
   fragmentShader:`
-   uniform sampler2D tCol,tId,tWire,tDepth,tOver; uniform float uOver; uniform float uNear,uFar,uRef,uFall; uniform vec2 uRes; uniform float uSil,uEdge,uEdgeOn,uWire,uWireOn,uScale; uniform vec3 uLine,uBg;
+   uniform sampler2D tCol,tId,tWire,tDepth,tOver; uniform float uOver; uniform float uNear,uFar,uRef,uFall; uniform vec2 uRes; uniform float uSil,uEdge,uEdgeOn,uWire,uWireOn,uScale; uniform vec3 uLine,uBg; uniform float uOutline; uniform vec3 uOutCol;
    varying vec2 vUv;
    float idAt(vec2 uv){ vec4 t=texture2D(tId,uv); return floor(t.r*255.0+0.5)+256.0*floor(t.g*255.0+0.5); }
    vec2 nAt(vec2 uv){ vec4 t=texture2D(tId,uv); return t.ba*2.0-1.0; }
@@ -446,7 +473,11 @@ const compMat=new THREE.ShaderMaterial({
      if(uWireOn>0.5) L=max(L, wire(vUv, max(uWire*uScale*k-0.5,0.0))*0.95);
      float O=texture2D(tOver,vUv).r; float ro=max(uOver*uScale-0.5,0.0); if(ro>0.01){ for(int i=0;i<6;i++){ float a=float(i)*1.0472; O=max(O,texture2D(tOver,vUv+vec2(cos(a),sin(a))*ro/uRes).r);} }
      L=max(L,O*0.85);
-     gl_FragColor=vec4(mix(col,uLine,L),1.0);
+     vec3 outc=mix(col,uLine,L);
+     if(uOutline>0.5 && idAt(vUv)<0.5){ float hit=0.0;
+       for(int ri=1;ri<=4;ri++){ float rr=uOutline*float(ri)/4.0; for(int i=0;i<32;i++){ float a=float(i)/32.0*6.2831853; if(idAt(vUv+vec2(cos(a),sin(a))*rr/uRes)>0.5){hit=1.0;break;} } if(hit>0.5) break; }
+       if(hit>0.5) outc=uOutCol; }
+     gl_FragColor=vec4(outc,1.0);
    }`,
 });
 const downMat=new THREE.ShaderMaterial({
@@ -492,13 +523,14 @@ function renderPipeline(scale=1){
   for(const m of meshes) m.material=depthOnlyMat; for(const l of wires) l.visible=true;
   renderer.setRenderTarget(rtWire); renderer.clear(); renderer.render(scene,camera);
   for(const l of wires) l.visible=false;
-  for(const m of meshes) m.visible=false; for(const l of [...ghostLines,...constLines]) l.visible=true;
-  wireMat.depthTest=false; renderer.setRenderTarget(rtOver); renderer.clear(); renderer.render(scene,camera); wireMat.depthTest=true;
+  if(P.constOcclude){ for(const m of meshes){ m.visible=true; m.material=depthOnlyMat; } } else { for(const m of meshes) m.visible=false; }
+  for(const l of [...ghostLines,...constLines]) l.visible=true;
+  wireMat.depthTest=false; constMat.depthTest=!!P.constOcclude; renderer.setRenderTarget(rtOver); renderer.clear(); renderer.render(scene,camera); wireMat.depthTest=true; constMat.depthTest=true;
   for(const l of [...ghostLines,...constLines]) l.visible=false; for(const m of meshes){ m.visible=true; m.material=colorMat; }
   // composite
   const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=P.depthFalloff; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.constructionWeight; u.uRes.value.set(IW,IH);
   u.uSil.value=P.silhouette; u.uEdge.value=P.edgeWeight; u.uEdgeOn.value=P.interiorEdges?1:0; u.uWire.value=P.structureWeight; u.uWireOn.value=P.structure?1:0;
-  u.uLine.value.set(P.line); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
+  u.uLine.value.set(P.line); u.uOutline.value=P.outline?P.outlineWidth*scale*SS:0; u.uOutCol.value.set(P.outlineColor); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
   quad.material=compMat; renderer.setRenderTarget(rtComp); renderer.render(postScene,postCam);
   downMat.uniforms.tSrc.value=rtComp.texture; downMat.uniforms.uSrcRes.value.set(IW,IH); downMat.uniforms.uSS.value=SS;
   quad.material=downMat; renderer.setRenderTarget(null); renderer.setViewport(0,0,W,H); renderer.render(postScene,postCam);
@@ -574,6 +606,10 @@ fL.add(P,'interiorEdges').name('hard edges').onChange(()=>needsRender=true);
 fL.add(P,'edgeWeight',0,1,0.05).name('hard edge weight').onChange(()=>needsRender=true);
 fL.add(P,'ghosts',0,0.15,0.005).name('wireframe-only objects').onFinishChange(buildAll);
 fL.add(P,'construction',0,60,1).name('construction lines').onFinishChange(buildAll);
+fL.add(P,'constOcclude').name('construction lines behind objects').onChange(()=>needsRender=true);
+fL.add(P,'outline').name('silhouette stroke (whole shape)').onChange(()=>needsRender=true);
+fL.add(P,'outlineWidth',0,40,0.5).name('silhouette stroke width').onChange(()=>needsRender=true);
+fL.addColor(P,'outlineColor').name('silhouette stroke colour').onChange(()=>needsRender=true);
 fL.add(P,'constructionWeight',0,1,0.05).name('overlay line weight').onChange(()=>needsRender=true);
 fL.add(P,'structure').name('interior structure lines').onChange(()=>needsRender=true);
 fL.add(P,'structureWeight',0,1,0.05).name('structure weight').onChange(()=>needsRender=true);
