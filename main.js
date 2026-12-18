@@ -161,6 +161,8 @@ function clearScene(){ for(const m of [...meshes,...wires,...ghostLines,...const
 // ---------- Structures layout: anchors + attached elements, axis-aligned, no small-object intersections ----------
 const BASEHALF={cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
 function makeItem(t,center,dims,axis,fills){ // dims = local [w,h,d] (h along 'axis'); returns item + world AABB
+  if(t==='discs'||t==='cylinders'||t==='rings'){ const d=Math.max(dims[0],dims[2]); dims=[d,dims[1],d]; if(t==='discs') dims[1]=Math.min(dims[1],d*0.2); }
+  if(t==='spheres'){ const d=Math.max(...dims); dims=[d,d,d]; }
   const bh=BASEHALF[t]; let sc;
   if(t==='rings') sc=new THREE.Vector3(dims[0]/(2*bh[0]), dims[2]/(2*bh[1]), dims[1]/(2*bh[2])); // torus: local z is its thickness axis
   else sc=new THREE.Vector3(dims[0]/(2*bh[0]), dims[1]/(2*bh[1]), dims[2]/(2*bh[2]));
