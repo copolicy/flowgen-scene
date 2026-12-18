@@ -1,12 +1,22 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlowGen · Scene Generator (prototype)</title>
+<title>FlowGen · Scene Generator v1.1</title>
 <style>
  html,body{margin:0;height:100%;background:#111;overflow:hidden;font-family:ui-sans-serif,system-ui,-apple-system,Helvetica,Arial}
  #wrap{position:absolute;inset:0;right:300px;display:flex;align-items:center;justify-content:center}
  canvas{display:block;box-shadow:0 0 0 1px #2a2a2a}
  .lil-gui.root{position:fixed;right:0;top:0;width:300px!important;height:100%;overflow:auto;--width:300px}
  #hint{position:fixed;left:12px;bottom:10px;color:#777;font-size:11px}
+ .slist{padding:4px 8px 8px;font-size:11px;color:#ddd}
+ .slhint{color:#888;margin:2px 0 6px}
+ .slrow{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:3px;background:#2a2a2a;margin-bottom:3px;cursor:grab}
+ .slrow.off{opacity:.45}.slrow.drag{opacity:.3}.slrow.over{outline:1px solid #6aa0ff}
+ .slh{color:#777;letter-spacing:-2px;cursor:grab}
+ .slsw{width:14px;height:14px;border-radius:2px;box-shadow:0 0 0 1px #555;flex:0 0 auto}
+ .sll{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .lil-gui .slb,.slb{flex:0 0 18px!important;min-width:0!important;background:#3a3a3a;color:#ccc;border:0;border-radius:2px;width:18px;height:18px;padding:0;cursor:pointer;font-size:10px}
+ .slb:hover{background:#555}
+ .slrow input{margin:0}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script>
 </head><body><div id="wrap"></div><div id="hint">Drag to orbit · scroll to zoom · right-drag to pan · R = randomize</div>

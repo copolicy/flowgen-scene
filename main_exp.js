@@ -19,6 +19,7 @@ const P = {
   depth: 2, anchorBias: 0.6, attachScale: 0.45, faceTop: 1, faceSides: 1, faceBottom: 0.4, protrusion: 0.6, fins: 0.4,
   alignCenter: 0.25, repetition: 0.25, collars: 0.8, colourInherit: 0.2, symmetry: 'None', grid: 0.5,
   mBay: 2.2, mLevelH: 1.8, mBaysX: 4, mBaysZ: 3, mLevels: 6, mCores: 2, mCantilever: 0.35, mTaper: 0.5, mColStep: 1, mBraces: true, mBeams: true, mRooms: 0.6, mCapsules: 0.4, mServices: 0.6, mDetail: 0.5, mRailings: 0.5, mPlinth: false, mFunctional: true, mClusters: 4, mBridges: 8, mSpread: 0.75, mUnfinished: 0.4, mExo: 0.15, mTree: 0.9, mBranch: 0.5, mOverhang: 0.6, mPlanVariety: 0.5, mColumns: 0.5, mPierce: 0.7, mRamps: 0.45, mScaleJump: 0.35, mOtherTypes: 0.35,
+  kEye: 1.6, kDepth: 12, kHeroes: 3, kHeight: 1, kGirth: 1, kRibs: 14, kPanel: 1.2, kMember: 0.08, kRings: 0.6, kBridges: 4, kBackground: 3, kForeground: 1, kOverhead: 1, kCables: 3, kLookUp: 0.55, kFov: 75, kDeckSolid: true, kDarkLattice: false,
   count: 480,
   sizeMin: 1.0,
   sizeRange: 8,       // max/min ratio
@@ -523,6 +524,100 @@ function genMega(types,fills){
   return {items, boxes};
 }
 
+// ---------- KIT layout: parts library (trusses, cage towers, pod spines, ring trusses, cables, decks) composed for a low hero camera ----------
+function genKit(types,fills){
+  const items=[];
+  const pal=[P.f1,P.f2,P.f3,P.f4,P.f5,P.f6].map(c=>new THREE.Color(c||'#ffffff'));
+  const lineCol=new THREE.Color(P.kLatticeColour||P.line||'#2b2a4a');
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+  const pickFill=()=>pal[Math.floor(rnd()*4)];
+  const has=t=>types.includes(t);
+  function seg(a,b,th,col,ghost=false){ const d=b.clone().sub(a); const len=d.length(); if(len<1e-4) return; const mid=a.clone().add(b).multiplyScalar(0.5);
+    const q=new THREE.Quaternion().setFromUnitVectors(V(0,1,0),d.clone().normalize()); const bh=BASEHALF.rods;
+    const m=new THREE.Matrix4().compose(mid,q,V(th/(2*bh[0]),len/(2*bh[1]),th/(2*bh[2])));
+    items.push({t:'rods',m,center:mid,dims:[th,len,th],axis:1,c:col||lineCol,ghost,min:[Math.min(a.x,b.x),Math.min(a.y,b.y),Math.min(a.z,b.z)],max:[Math.max(a.x,b.x),Math.max(a.y,b.y),Math.max(a.z,b.z)]}); }
+  function solid(t,c,dims,col,axis=1,ghost=false){ const it=makeItem(t,c,dims,axis,fills,col||pickFill()); it.ghost=ghost; items.push(it); return it; }
+  function plank(a,b,w,thk,col){ const d=b.clone().sub(a); const len=d.length(); const up=d.clone().normalize(); let side=new THREE.Vector3().crossVectors(up,V(0,1,0)); if(side.lengthSq()<1e-6) side.set(1,0,0); side.normalize(); const nrm=new THREE.Vector3().crossVectors(side,up).normalize();
+    const bh=BASEHALF.cubes; const mid=a.clone().add(b).multiplyScalar(0.5); const m=new THREE.Matrix4().makeBasis(side.clone().multiplyScalar(w/(2*bh[0])),up.clone().multiplyScalar(len/(2*bh[1])),nrm.clone().multiplyScalar(thk/(2*bh[2]))); m.setPosition(mid);
+    items.push({t:'cubes',m,center:mid,dims:[w,len,thk],axis:1,c:col||pickFill(),ghost:false,min:[Math.min(a.x,b.x)-w,Math.min(a.y,b.y)-w,Math.min(a.z,b.z)-w],max:[Math.max(a.x,b.x)+w,Math.max(a.y,b.y)+w,Math.max(a.z,b.z)+w]}); }
+  const LT=()=>P.kMember; // member thickness
+  // --- truss between two points (triangular or box section) ---
+  function truss(a,b,w,opts={}){ const d=b.clone().sub(a); const len=d.length(); const dir=d.clone().normalize(); let s=new THREE.Vector3().crossVectors(dir,V(0,1,0)); if(s.lengthSq()<1e-6) s.set(1,0,0); s.normalize(); const u=new THREE.Vector3().crossVectors(s,dir).normalize();
+    const box=opts.box ?? rnd()<0.5; const offs= box? [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]] : [[-.5,-.29],[.5,-.29],[0,.58]];
+    const n=Math.max(2,Math.round(len/(w*P.kPanel))); const th=LT()*(opts.heavy?1.6:1); const col=opts.col||(P.kDarkLattice? lineCol : pal[[0,1,3,4,5][Math.floor(rnd()*5)]]);
+    const pt=(i,k)=>a.clone().addScaledVector(dir,len*i/n).addScaledVector(s,offs[k][0]*w).addScaledVector(u,offs[k][1]*w);
+    for(let k=0;k<offs.length;k++) seg(pt(0,k),pt(n,k),th*1.4,col);
+    for(let i=0;i<=n;i++){ for(let k=0;k<offs.length;k++){ seg(pt(i,k),pt(i,(k+1)%offs.length),th,col); if(i<n) seg(pt(i,k),pt(i+1,(k+1)%offs.length),th*0.8,col); } }
+    if(opts.deck){ const c=a.clone().add(b).multiplyScalar(0.5).addScaledVector(u,-0.5*w*(box?1:0.58)); plank(a.clone().addScaledVector(u,-0.5*w),b.clone().addScaledVector(u,-0.5*w),w*0.95,w*0.06,opts.deckCol); }
+  }
+  // --- cage tower: lathe of ribs + rings following a profile ---
+  function cage(base,h,r0,r1,opts={}){ const nr=opts.ribs||Math.round(P.kRibs); const nRing=opts.rings||Math.round(h/(r0*0.5)); const bulge=opts.bulge??R(-0.25,0.35); const segs=14; const col=opts.col||pal[3+Math.floor(rnd()*2)];
+    const prof=t=> (r0+(r1-r0)*t)*(1+bulge*Math.sin(Math.PI*t));
+    const P3=(k,t)=>{ const a=k/nr*Math.PI*2+(opts.twist||0)*t; const r=prof(t); return V(base.x+Math.cos(a)*r, base.y+h*t, base.z+Math.sin(a)*r); };
+    for(let k=0;k<nr;k++) for(let i=0;i<segs;i++) seg(P3(k,i/segs),P3(k,(i+1)/segs),LT()*1.2,col);
+    for(let j=0;j<=nRing;j++){ const t=j/nRing; for(let k=0;k<nr;k++) seg(P3(k,t),P3(k+1,t),LT(),col); }
+    return {base,h,prof};
+  }
+  // --- pod spine: central mast with stacked pods (solid pastel) ---
+  function podSpine(base,h,r,opts={}){ const mast=r*0.25; solid(has('cylinders')?'cylinders':'cubes',V(base.x,base.y+h/2,base.z),[mast*2,h,mast*2],pal[2]);
+    let y=base.y+h*R(0.05,0.2); while(y<base.y+h*0.95){ const ph=r*R(0.35,0.8); const n=1+Math.floor(rnd()*3);
+      for(let k=0;k<n;k++){ const a=rnd()*Math.PI*2, d=r*R(0.3,0.75); const w=r*R(0.4,0.9), dd=r*R(0.4,0.8); const c=V(base.x+Math.cos(a)*d,y+ph/2,base.z+Math.sin(a)*d);
+        const t= has('cylinders')&&rnd()<0.25? 'cylinders' : 'cubes'; solid(t,c,[w,ph,dd],pickFill()); if(rnd()<0.3) seg(V(base.x,y,base.z),V(c.x,y,c.z),LT()*1.4,lineCol); }
+      y+=ph*R(1.0,1.5); }
+  }
+  // --- ring truss (torus made of truss panels), horizontal or tilted ---
+  function ringTruss(c,R0,w,tilt=0){ const n=Math.max(12,Math.round(R0*2*Math.PI/(w*1.2))); const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt,rnd()*Math.PI,0)); const col=pal[Math.floor(rnd()*2)];
+    const pt=(i,rr,yy)=>{ const a=i/n*Math.PI*2; return V(Math.cos(a)*rr,yy,Math.sin(a)*rr).applyQuaternion(q).add(c); };
+    const rs=[[R0-w/2,-w/2],[R0+w/2,-w/2],[R0+w/2,w/2],[R0-w/2,w/2]];
+    for(let i=0;i<n;i++){ for(let k=0;k<4;k++){ seg(pt(i,...rs[k]),pt(i+1,...rs[k]),LT()*1.4,col); seg(pt(i,...rs[k]),pt(i,...rs[(k+1)%4]),LT(),col); seg(pt(i,...rs[k]),pt(i+1,...rs[(k+1)%4]),LT()*0.8,col); } }
+  }
+  // --- catenary cable bundle ---
+  function cables(a,b,n,sag,col){ for(let k=0;k<n;k++){ const jit=V(R(-1,1),R(-1,1),R(-1,1)).multiplyScalar(P.kMember*6); const A=a.clone().add(jit), Bp=b.clone().add(jit); const s=sag*R(0.7,1.3); const segs=20; let prev=A;
+      for(let i=1;i<=segs;i++){ const t=i/segs; const p=A.clone().lerp(Bp,t); p.y-=s*4*t*(1-t); seg(prev,p,LT()*1.3,col); prev=p; } } }
+  // --- space-frame deck (grid + diagonals) ---
+  function deck(c,w,d,cell,col){ const nx=Math.round(w/cell), nz=Math.round(d/cell); const x0=c.x-w/2, z0=c.z-d/2; const y=c.y, y2=c.y-cell*0.7;
+    for(let i=0;i<=nx;i++) seg(V(x0+i*cell,y,z0),V(x0+i*cell,y,z0+d),LT(),col); for(let j=0;j<=nz;j++) seg(V(x0,y,z0+j*cell),V(x0+w,y,z0+j*cell),LT(),col);
+    for(let i=0;i<nx;i++) for(let j=0;j<nz;j++){ const m=V(x0+(i+.5)*cell,y2,z0+(j+.5)*cell); for(const [dx,dz] of [[0,0],[1,0],[0,1],[1,1]]) seg(m,V(x0+(i+dx)*cell,y,z0+(j+dz)*cell),LT()*0.8,col); }
+    if(P.kDeckSolid) plank(V(c.x,y+0.02,z0),V(c.x,y+0.02,z0+d),w,cell*0.08,pal[Math.floor(rnd()*2)]);
+  }
+  // ---------- composition: camera at origin-ish, low, looking up ----------
+  const eyeH=P.kEye, D=P.kDepth;
+  const heroes=[]; const nH=Math.round(P.kHeroes);
+  const xs = nH===1? [R(-0.2,0.2)] : nH===2? [-0.5,0.45] : [-0.65,0.05,0.6];
+  for(let i=0;i<nH;i++){ const dist=D*R(0.8,1.4)*(i===1&&nH===3?1.5:1); const x=xs[i]*dist*1.1+R(-1,1); const z=-dist; const base=V(x,-eyeH,z);
+    const h=D*R(2.0,3.0)*P.kHeight; const r0=D*R(0.14,0.24)*P.kGirth; const style=rnd();
+    if(style<0.45){ // cage cone with pods inside, crown on top
+      const r1=r0*R(0.35,0.7); const cg=cage(base,h*0.55,r0,r1); podSpine(V(x,-eyeH+h*0.05,z),h*0.9,r0*0.8);
+      if(rnd()<P.kRings) ringTruss(V(x,-eyeH+h*R(0.75,0.95),z),r0*R(1.1,1.8),r0*0.14,R(-0.25,0.25));
+      else cage(V(x,-eyeH+h*0.6,z),h*0.35,r1,r0*R(1.0,1.6),{bulge:R(-0.1,0.2),col:pal[0]}); }
+    else if(style<0.75){ // hyperboloid cage + spine + crown pods
+      cage(base,h*0.75,r0,r0*R(0.8,1.2),{bulge:-0.35,twist:R(0.6,1.2)}); podSpine(V(x,-eyeH+h*0.2,z),h*0.95,r0*0.9);
+      if(rnd()<P.kRings) ringTruss(V(x,-eyeH+h*0.9,z),r0*R(1.2,2),r0*0.15,R(-0.3,0.3)); }
+    else { // stacked pod tower on a square truss mast
+      const w=r0*0.9; for(const [dx,dz] of [[-1,-1],[1,-1],[1,1],[-1,1]]) {} truss(base,V(x,-eyeH+h,z),w,{box:true,col:pal[4]}); podSpine(V(x,-eyeH+h*0.15,z),h*0.85,r0*1.1);
+      cage(V(x,-eyeH+h*0.7,z),h*0.25,r0*0.9,r0*1.5,{bulge:0.1,col:pal[1]}); }
+    heroes.push({x,z,h,r0,base}); }
+  // background towers (smaller, farther)
+  for(let i=0;i<Math.round(P.kBackground);i++){ const dist=D*R(2.2,3.5); const x=R(-1,1)*dist*0.9; const z=-dist; const h=D*R(1.5,3); const r0=D*R(0.1,0.18);
+    if(rnd()<0.5){ cage(V(x,-eyeH-2,z),h*0.6,r0,r0*0.6); podSpine(V(x,-eyeH,z),h,r0*0.7); } else { truss(V(x,-eyeH-2,z),V(x,-eyeH+h,z),r0,{box:true}); podSpine(V(x,-eyeH+h*0.3,z),h*0.6,r0); } }
+  // bridges between heroes and off-frame
+  const nb=Math.round(P.kBridges);
+  for(let k=0;k<nb;k++){ const A=heroes[Math.floor(rnd()*heroes.length)]; if(!A) break; const ya=-eyeH+A.h*R(0.3,0.8);
+    let bpt; const Bh=heroes[Math.floor(rnd()*heroes.length)];
+    if(Bh && Bh!==A && rnd()<0.6) bpt=V(Bh.x,-eyeH+Bh.h*R(0.3,0.8),Bh.z); else { const a=R(0,Math.PI*2); bpt=V(A.x+Math.cos(a)*D*R(2,4),ya+R(-0.4,0.6)*D,A.z+Math.sin(a)*D*R(1,3)); }
+    truss(V(A.x,ya,A.z),bpt,D*R(0.05,0.11),{deck:rnd()<0.4,deckCol:pal[Math.floor(rnd()*2)]}); }
+  // foreground: big bridge/deck passing near the camera, cropped
+  if(P.kForeground>0){ const y=-eyeH+R(0.2,0.6); const a=V(-D*2.5,y,-D*R(0.2,0.5)), b=V(D*2.5,y+R(-0.5,1.5),-D*R(0.3,0.9)); if(rnd()<0.5) truss(a,b,D*0.12*P.kForeground,{deck:true,heavy:true,deckCol:pal[Math.floor(rnd()*2)]}); else deck(V(0,y,-D*0.6),D*3,D*0.6,D*0.12,pal[4]);
+    if(rnd()<0.6){ const x=R(-1,1)*D*0.5; truss(V(x,-eyeH-3,-D*0.35),V(x+R(-1,1),D*3,-D*0.5),D*0.1,{box:true,col:pal[3]}); } }
+  // overhead truss crossing the sky
+  if(P.kOverhead>0){ for(let k=0;k<Math.round(P.kOverhead);k++){ const y=D*R(1.6,2.6); truss(V(-D*3,y,-D*R(0.5,2)),V(D*3,y+R(-1,1)*D*0.5,-D*R(0.5,2)),D*R(0.08,0.15),{box:rnd()<0.5,col:pal[Math.floor(rnd()*2)]}); } }
+  // cables
+  for(let k=0;k<Math.round(P.kCables);k++){ const A=heroes[Math.floor(rnd()*heroes.length)]; if(!A) break; const a=V(A.x,-eyeH+A.h*R(0.4,0.95),A.z); const b= rnd()<0.5&&heroes.length>1? (()=>{ const B2=heroes[Math.floor(rnd()*heroes.length)]; return V(B2.x,-eyeH+B2.h*R(0.4,0.95),B2.z); })() : V(a.x+R(-1,1)*D*2,-eyeH+R(0,0.5),a.z+R(0.2,1)*D);
+    if(a.distanceTo(b)<D*0.3) continue; cables(a,b,3+Math.floor(rnd()*6),a.distanceTo(b)*R(0.08,0.25),pal[Math.floor(rnd()*pal.length)]); }
+  window.__kitCam={pos:V(0,0,D*0.15), target:V(0,D*P.kLookUp,-D)};
+  return {items,boxes:items};
+}
+
 function build(){
   clearScene();
   rnd=mulberry32(P.seed>>>0);
@@ -546,7 +641,7 @@ function build(){
   const capsuleOf=(t,pos,q,sc)=>{ const h=HALF[t].map((v,i)=>v*[sc.x,sc.y,sc.z][i]); const ord=[0,1,2].sort((a,b)=>h[b]-h[a]); const r=h[ord[1]]; const hl=Math.max(0,h[ord[0]]-r);
     const ax=new THREE.Vector3(ord[0]===0?1:0,ord[0]===1?1:0,ord[0]===2?1:0).applyQuaternion(q); return {a:pos.clone().addScaledVector(ax,-hl), b:pos.clone().addScaledVector(ax,hl), r, c:pos.clone(), R:hl+r}; };
   let BOXES=[]; window.__boxes=[];
-  if(P.layout==='Megastructure'){ const res=genMega(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items){ (per[o.t]||(per[o.t]=[])).push(o);} } else if(P.layout==='Structures'){ const res=genStructures(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items) per[o.t].push(o); } else {
+  if(P.layout==='Kit'){ const res=genKit(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items){ (per[o.t]||(per[o.t]=[])).push(o);} } else   if(P.layout==='Megastructure'){ const res=genMega(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items){ (per[o.t]||(per[o.t]=[])).push(o);} } else if(P.layout==='Structures'){ const res=genStructures(types,fills); BOXES=res.boxes; window.__boxes=res.boxes; for(const o of res.items) per[o.t].push(o); } else {
   for(let i=0;i<N;i++){
     const t=types[Math.floor(rnd()*types.length)];
     const size0=sizes[i]; let tries=(P.avoid && size0<smallCut)?10:1; let placedOK=false;
@@ -768,12 +863,33 @@ const gui=new GUI({title:'FlowGen · Scene generator · EXPERIMENTAL'});
 const fS=gui.addFolder('Scene');
 fS.add(P,'seed',0,99999,1).onChange(buildAll);
 fS.add({r:()=>{P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();}},'r').name('🎲 Randomize');
-fS.add(P,'layout',['Structures','Megastructure']).onChange(()=>{ window.__megaFresh=true; buildAll(); frameScene(); });
+fS.add(P,'layout',['Structures','Megastructure','Kit']).onChange(()=>{ window.__megaFresh=true; buildAll(); frameScene(); });
 fS.add(P,'count',20,4000,10).name('density (count)').onFinishChange(buildAll);
 fS.add(P,'sizeMin',0.05,2,0.01).name('min size').onFinishChange(buildAll);
 fS.add(P,'sizeRange',1,40,0.5).name('size range (max ÷ min)').onFinishChange(buildAll);
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
 fS.add(P,'avoid').name('small objects avoid overlaps').onChange(buildAll);
+const fK=gui.addFolder('Kit (layout)');
+const ok_=()=>{ if(P.layout==='Kit'){ buildAll(); } };
+const okc=()=>{ if(P.layout==='Kit'){ buildAll(); frameScene(); } };
+fK.add(P,'kHeroes',1,3,1).name('hero towers').onFinishChange(ok_);
+fK.add(P,'kHeight',0.4,2,0.05).name('tower height').onFinishChange(ok_);
+fK.add(P,'kGirth',0.4,2,0.05).name('tower girth').onFinishChange(ok_);
+fK.add(P,'kRibs',6,40,1).name('cage ribs').onFinishChange(ok_);
+fK.add(P,'kPanel',0.5,3,0.05).name('truss panel length').onFinishChange(ok_);
+fK.add(P,'kMember',0.01,0.2,0.005).name('member thickness').onFinishChange(ok_);
+fK.add(P,'kRings',0,1,0.05).name('ring trusses').onFinishChange(ok_);
+fK.add(P,'kBridges',0,12,1).name('truss bridges').onFinishChange(ok_);
+fK.add(P,'kBackground',0,10,1).name('background towers').onFinishChange(ok_);
+fK.add(P,'kForeground',0,2,0.05).name('foreground bridge').onFinishChange(ok_);
+fK.add(P,'kOverhead',0,4,1).name('overhead trusses').onFinishChange(ok_);
+fK.add(P,'kCables',0,12,1).name('cable bundles').onFinishChange(ok_);
+fK.add(P,'kDeckSolid').name('solid decks').onChange(ok_);
+fK.add(P,'kDarkLattice').name('trusses in line colour').onChange(ok_);
+fK.add(P,'kEye',0.2,10,0.1).name('camera height').onFinishChange(okc);
+fK.add(P,'kLookUp',-0.2,2,0.05).name('look up').onFinishChange(okc);
+fK.add(P,'kFov',30,110,1).name('lens (FOV)').onFinishChange(okc);
+fK.add({f:okc},'f').name('reset hero camera');
 const fM=gui.addFolder('Megastructure (layout)');
 const om=()=>{ if(P.layout==='Megastructure') buildAll(); };
 fM.add(P,'mClusters',1,8,1).name('structures').onFinishChange(om);
@@ -879,7 +995,7 @@ window.__P=P; window.__frame=()=>{window.__megaFresh=true; frameScene();}; windo
 // ---------- loop ----------
 let needsRender=true;
 function tick(){ requestAnimationFrame(tick); if(controls.update()) needsRender=true; if(needsRender){ renderPipeline(1); needsRender=false; } }
-function frameScene(){ const B=window.__boxes||[]; if(!B.length) return; const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9]; for(const b of B) for(let i=0;i<3;i++){mn[i]=Math.min(mn[i],b.min[i]);mx[i]=Math.max(mx[i],b.max[i]);}
+function frameScene(){ if(P.layout==='Kit' && window.__kitCam){ camera.fov=P.kFov; camera.updateProjectionMatrix(); camera.position.copy(window.__kitCam.pos); controls.target.copy(window.__kitCam.target); controls.update(); needsRender=true; return; } const B=window.__boxes||[]; if(!B.length) return; const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9]; for(const b of B) for(let i=0;i<3;i++){mn[i]=Math.min(mn[i],b.min[i]);mx[i]=Math.max(mx[i],b.max[i]);}
   const c=new THREE.Vector3((mn[0]+mx[0])/2,(mn[1]+mx[1])/2,(mn[2]+mx[2])/2); const r=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])/2;
   const dir=(P.layout==='Megastructure'&&window.__megaFresh)? new THREE.Vector3(0.95,0.75,1.15).normalize() : camera.position.clone().sub(controls.target).normalize(); window.__megaFresh=false; const d=r/Math.sin(THREE.MathUtils.degToRad(camera.fov/2))*(P.layout==='Megastructure'?1.0:0.85);
   controls.target.copy(c); camera.position.copy(c).addScaledVector(dir,d); controls.update(); needsRender=true; }

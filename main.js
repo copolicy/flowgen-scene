@@ -3,14 +3,27 @@ import { OrbitControls } from './lib/OrbitControls.js';
 import GUI from './lib/lil-gui.esm.js';
 
 // ---------- params ----------
-const PALETTES = {
-  'Architecture (Aiden ref)': { bg:'#f6d4d4', line:'#2b2a4a', shade:'#b49ac4', fills:['#f4dd3a','#f39a2b','#e8473a','#5b9ee6','#f6f2ea','#8f9cc4'] },
-  'Teal / Pink (ref 1)': { bg:'#d9c3dc', line:'#1d2433', shade:'#e2456f', fills:['#6fd6e3','#7fdbe6','#e9ecdf','#e9ecdf','#5fc9d8'] },
-  'Pop (ref 2)':        { bg:'#f6d6d9', line:'#2a2340', shade:'#8f7fb8', fills:['#f7e04a','#f39a2c','#ea4a3c','#6ea7ea','#f4f1ea','#9aa5c4'] },
-  'Yellow / Graphite (ref 3)': { bg:'#efb52d', line:'#3b3b3b', shade:'#b9b9b9', fills:['#ffffff','#f4f4f2','#e6e6e6','#d4d4d4'] },
-  'Mono':               { bg:'#f2f0ea', line:'#111111', shade:'#c9c6bd', fills:['#ffffff','#f2f0ea','#e4e1d8'] },
-  'Night':              { bg:'#10131c', line:'#e8f1ff', shade:'#26304a', fills:['#1d2436','#2b3550','#6fd6e3','#e2456f'] },
-};
+// Single FlowGen palette (Figma "Color Study" 608:7140). Order = prominence (first = most used).
+const COLORS = [
+  {name:'Red',      hex:'#FA4B23', on:true},
+  {name:'Yellow',   hex:'#F9EB32', on:true},
+  {name:'Blue',     hex:'#A5C1DD', on:true},
+  {name:'Lavender', hex:'#A093BA', on:true},
+  {name:'Green',    hex:'#60A554', on:true},
+  {name:'Olive',    hex:'#82783C', on:true},
+  {name:'Grey',     hex:'#E3E6D8', on:true},
+  {name:'White',    hex:'#FFFFFF', on:true},
+  {name:'Black',    hex:'#000000', on:false},
+];
+const SHAPES = [
+  {key:'cubes',on:true},{key:'cylinders',on:true},{key:'planes',on:true},{key:'rods',on:true},
+  {key:'discs',on:true},{key:'spheres',on:true},{key:'rings',on:false},
+];
+const hexOf=n=>(COLORS.find(c=>c.name===n)||COLORS[0]).hex;
+// weights: first item most prominent; k=0 → equal, k=1 → steep falloff
+function rankWeights(n,k){ const w=[]; for(let i=0;i<n;i++) w.push(Math.exp(-k*3.2*i/Math.max(1,n-1))); const s=w.reduce((a,b)=>a+b,0)||1; return w.map(x=>x/s); }
+function pickW(arr){ if(!arr.w) return arr[Math.floor(rnd()*arr.length)]; let r=rnd(); for(let i=0;i<arr.length;i++){ if((r-=arr.w[i])<=0) return arr[i]; } return arr[arr.length-1]; }
+
 const P = {
   seed: 1234,
   layout: 'Structures',
@@ -18,8 +31,7 @@ const P = {
   sizeMin: 1.0,
   sizeRange: 8,       // max/min ratio
   spread: 1.0,
-  cubes: true, planes: true, cylinders: true, discs: true, spheres: true, rods: true, rings: false,
-  palette: 'Architecture (Aiden ref)',
+  colorLead: 0.35, shapeLead: 0.4, bgName:'White', lineName:'Black', shadeName:'Lavender',
   ghosts: 0.06,
   avoid: true,
   construction: 25, constOcclude: false, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
@@ -38,8 +50,8 @@ const P = {
   exportScale: 2,
   aspect: '4:5',
 };
-function applyPalette(name){ const p=PALETTES[name]; P.bg=p.bg; P.line=p.line; P.shade=p.shade; for(let i=0;i<6;i++) P['f'+(i+1)]=p.fills[i%p.fills.length]; }
-applyPalette(P.palette);
+function applyPalette(){ P.bg=hexOf(P.bgName); P.line=hexOf(P.lineName); P.shade=hexOf(P.shadeName); }
+applyPalette();
 
 // ---------- rng ----------
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -159,7 +171,7 @@ function makeItem(t,center,dims,axis,fills){ // dims = local [w,h,d] (h along 'a
   const lh=[dims[0]/2,dims[1]/2,dims[2]/2]; let wh;
   if(axis===1) wh=[lh[0],lh[1],lh[2]]; else if(axis===0) wh=[lh[1],lh[0],lh[2]]; else wh=[lh[0],lh[2],lh[1]];
   const m=new THREE.Matrix4().compose(center.clone(),q,sc);
-  return {t, m, c:fills[Math.floor(rnd()*fills.length)], ghost: rnd()<P.ghosts, min:[center.x-wh[0],center.y-wh[1],center.z-wh[2]], max:[center.x+wh[0],center.y+wh[1],center.z+wh[2]]};
+  return {t, m, c:pickW(fills), ghost: rnd()<P.ghosts, min:[center.x-wh[0],center.y-wh[1],center.z-wh[2]], max:[center.x+wh[0],center.y+wh[1],center.z+wh[2]]};
 }
 // ---------- coplanar check: overlapping volumes sharing a face plane flicker (z-fighting). Pull the smaller piece's face in a hair. ----------
 function shrinkFace(it,k,side,d){
@@ -192,11 +204,11 @@ function genStructures(types,fills){
   const items=[], boxes=[];
   const overlap=(A,B,eps)=>A.min[0]<B.max[0]-eps&&A.max[0]>B.min[0]+eps&&A.min[1]<B.max[1]-eps&&A.max[1]>B.min[1]+eps&&A.min[2]<B.max[2]-eps&&A.max[2]>B.min[2]+eps;
   const big=P.sizeMin*P.sizeRange; // largest element size
-  const anchorTypes=types.filter(t=>t==='cubes'||t==='cylinders'); const aT=anchorTypes.length?anchorTypes:types;
+  const anchorTypes=types.filter(t=>t==='cubes'||t==='cylinders'); if(anchorTypes.length){ const ws=types.map((t,i)=>types.w[i]).filter((w,i)=>types[i]==='cubes'||types[i]==='cylinders'); const sw=ws.reduce((a,b)=>a+b,0)||1; anchorTypes.w=ws.map(x=>x/sw); } const aT=anchorTypes.length?anchorTypes:types;
   const nA=Math.max(3,Math.round(P.count*0.025));
   const anchors=[];
   for(let i=0;i<nA;i++){
-    const t=aT[Math.floor(rnd()*aT.length)];
+    const t=pickW(aT);
     const kind=rnd(); let dims, axis=1;
     if(kind<0.5){ const w=snap(R(0.25,0.5)*big); dims=[w, snap(R(1.2,3.2)*big), t==='cylinders'?w:snap(R(0.25,0.5)*big)]; } // tower
     else if(kind<0.8){ dims=[snap(R(0.2,0.35)*big), snap(R(1.5,3.5)*big), snap(R(0.2,0.35)*big)]; dims[2]=t==='cylinders'?dims[0]:dims[2]; axis=rnd()<0.5?0:2; } // beam
@@ -210,7 +222,7 @@ function genStructures(types,fills){
     tries++;
     const parent= rnd()<0.75 ? anchors[Math.floor(rnd()*anchors.length)] : items[Math.floor(rnd()*items.length)];
     if(parent.t==='spheres'||parent.t==='rings') continue;
-    const t=types[Math.floor(rnd()*types.length)];
+    const t=pickW(types);
     let size=Math.min(logRand(P.sizeMin,P.sizeRange), big*0.45);
     const pmin=parent.min, pmax=parent.max;
     let it=null;
@@ -261,9 +273,10 @@ function genStructures(types,fills){
 function build(){
   clearScene();
   rnd=mulberry32(P.seed>>>0);
-  const types=['cubes','planes','cylinders','discs','spheres','rods','rings'].filter(t=>P[t]);
+  const types=SHAPES.filter(s=>s.on).map(s=>s.key); types.w=rankWeights(types.length,P.shapeLead);
   if(!types.length) { needsRender=true; return; }
-  const fills=[P.f1,P.f2,P.f3,P.f4,P.f5,P.f6].filter(Boolean).map(c=>new THREE.Color(c));
+  applyPalette();
+  const onC=COLORS.filter(c=>c.on); const fills=(onC.length?onC:[COLORS[0]]).map(c=>new THREE.Color(c.hex)); fills.w=rankWeights(fills.length,P.colorLead);
   const per={}; types.forEach(t=>per[t]=[]);
   const N=P.count, S=P.spread;
   const dummy=new THREE.Object3D();
@@ -283,7 +296,7 @@ function build(){
   let BOXES=[];
   if(P.layout==='Structures'){ const res=genStructures(types,fills); BOXES=res.boxes; for(const o of res.items) per[o.t].push(o); } else {
   for(let i=0;i<N;i++){
-    const t=types[Math.floor(rnd()*types.length)];
+    const t=pickW(types);
     const size0=sizes[i]; let tries=(P.avoid && size0<smallCut)?10:1; let placedOK=false;
     while(tries-- > 0 && !placedOK){
     let size=size0;
@@ -331,7 +344,7 @@ function build(){
     if(P.avoid && size0<smallCut){ let hit=false; for(const o of caps){ if(o.c.distanceTo(cap.c)>o.R+cap.R) continue; if(segDist(o.a,o.b,cap.a,cap.b)<o.r+cap.r){hit=true;break;} } if(hit) continue; }
     caps.push(cap); placedOK=true;
     dummy.position.copy(pos); dummy.quaternion.copy(q); dummy.scale.copy(sc); dummy.updateMatrix();
-    per[t].push({m:dummy.matrix.clone(), c:fills[Math.floor(rnd()*fills.length)], ghost: rnd()<P.ghosts});
+    per[t].push({m:dummy.matrix.clone(), c:pickW(fills), ghost: rnd()<P.ghosts});
     }
   }
   }
@@ -499,7 +512,27 @@ function fit(){ const aw=wrap.clientWidth-40, ah=wrap.clientHeight-40; const [a,
 window.addEventListener('resize',fit);
 
 // ---------- GUI ----------
-const gui=new GUI({title:'FlowGen · Scene generator'});
+// sortable on/off list inside a lil-gui folder (drag the handle or use arrows; top = most prominent)
+function sortList(folder, list, label, swatch, onChange){
+  const box=document.createElement('div'); box.className='slist';
+  const hint=document.createElement('div'); hint.className='slhint'; hint.textContent='Drag to reorder · top = most prominent';
+  const ul=document.createElement('div'); box.append(hint,ul);
+  let dragI=-1;
+  const render=()=>{ ul.innerHTML='';
+    list.forEach((it,i)=>{ const row=document.createElement('div'); row.className='slrow'+(it.on?'':' off'); row.draggable=true;
+      row.innerHTML=`<span class="slh">⋮⋮</span><input type="checkbox" ${it.on?'checked':''}>${swatch?`<span class="slsw" style="background:${swatch(it)}"></span>`:''}<span class="sll">${i+1}. ${label(it)}</span><button class="slb" data-d="-1">↑</button><button class="slb" data-d="1">↓</button>`;
+      row.querySelector('input').onchange=e=>{ it.on=e.target.checked; render(); onChange(); };
+      row.querySelectorAll('.slb').forEach(b=>b.onclick=()=>{ const j=i+(+b.dataset.d); if(j<0||j>=list.length) return; [list[i],list[j]]=[list[j],list[i]]; render(); onChange(); });
+      row.ondragstart=e=>{ dragI=i; row.classList.add('drag'); e.dataTransfer.effectAllowed='move'; };
+      row.ondragend=()=>row.classList.remove('drag');
+      row.ondragover=e=>{ e.preventDefault(); row.classList.add('over'); };
+      row.ondragleave=()=>row.classList.remove('over');
+      row.ondrop=e=>{ e.preventDefault(); if(dragI<0||dragI===i) return render(); const [m]=list.splice(dragI,1); list.splice(i,0,m); dragI=-1; render(); onChange(); };
+      ul.appendChild(row); });
+  };
+  render(); folder.$children.appendChild(box); return {render};
+}
+const gui=new GUI({title:'FlowGen · Scene generator v1.1'});
 const fS=gui.addFolder('Scene');
 fS.add(P,'seed',0,99999,1).onChange(buildAll);
 fS.add({r:()=>{P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();}},'r').name('🎲 Randomize');
@@ -510,13 +543,15 @@ fS.add(P,'sizeRange',1,40,0.5).name('size range (max ÷ min)').onFinishChange(bu
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
 fS.add(P,'avoid').name('small objects avoid overlaps').onChange(buildAll);
 const fT=gui.addFolder('Shapes');
-for(const k of ['cubes','planes','cylinders','discs','spheres','rods','rings']) fT.add(P,k).onChange(buildAll);
-const fC=gui.addFolder('Colour');
-fC.add(P,'palette',Object.keys(PALETTES)).onChange(v=>{applyPalette(v); fC.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();});
-fC.addColor(P,'bg').name('background').onChange(()=>needsRender=true);
-fC.addColor(P,'line').name('line colour').onChange(()=>needsRender=true);
-fC.addColor(P,'shade').name('shade / side colour').onChange(()=>needsRender=true);
-for(let i=1;i<=6;i++) fC.addColor(P,'f'+i).name('fill '+i).onFinishChange(buildAll);
+fT.add(P,'shapeLead',0,1,0.05).name('first shape prominence').onFinishChange(buildAll);
+sortList(fT, SHAPES, s=>s.key, null, buildAll);
+const fC=gui.addFolder('Color');
+const cNames=COLORS.map(c=>c.name);
+fC.add(P,'bgName',cNames).name('background').onChange(()=>{applyPalette(); needsRender=true;});
+fC.add(P,'lineName',cNames).name('line color').onChange(()=>{applyPalette(); needsRender=true;});
+fC.add(P,'shadeName',cNames).name('shade / side color').onChange(()=>{applyPalette(); needsRender=true;});
+fC.add(P,'colorLead',0,1,0.05).name('first color prominence').onFinishChange(buildAll);
+sortList(fC, COLORS, c=>c.name, c=>c.hex, buildAll);
 fC.add(P,'toneSteps',2,5,1).name('tone steps').onChange(()=>needsRender=true);
 const fL=gui.addFolder('Lines');
 fL.add(P,'silhouette',0,3,0.05).name('silhouette weight').onChange(()=>needsRender=true);
@@ -548,7 +583,7 @@ function exportPNG(){
   renderer.domElement.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`flowgen-scene_${P.layout}_seed${P.seed}_${w0*s}x${h0*s}.png`; a.click(); setSize(w0,h0); fit(); });
 }
 window.addEventListener('keydown',e=>{ if(e.key==='r'||e.key==='R'){ P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll(); }});
-window.__P=P; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
+window.__P=P; window.__COLORS=COLORS; window.__SHAPES=SHAPES; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
 
 // ---------- loop ----------
 let needsRender=true;
