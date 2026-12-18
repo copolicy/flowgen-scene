@@ -100,7 +100,7 @@ const defs={
   cubes: boxGeo(1,1,1),
   planes: boxGeo(1.4,1.0,0.04),
   cylinders: prism(12,0.5,1.2),
-  discs: prism(14,0.75,0.12),
+  discs: prism(24,0.75,0.12),
   spheres: wireOf(new THREE.IcosahedronGeometry(0.6,1)),
   rods: prism(6,0.06,6),
   rings: wireOf(new THREE.TorusGeometry(0.6,0.12,6,20)),
@@ -583,7 +583,7 @@ function exportPNG(){
   renderer.domElement.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`flowgen-scene_${P.layout}_seed${P.seed}_${w0*s}x${h0*s}.png`; a.click(); setSize(w0,h0); fit(); });
 }
 window.addEventListener('keydown',e=>{ if(e.key==='r'||e.key==='R'){ P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll(); }});
-window.__P=P; window.__COLORS=COLORS; window.__SHAPES=SHAPES; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
+window.__scene=scene; window.__P=P; window.__COLORS=COLORS; window.__SHAPES=SHAPES; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
 
 // ---------- loop ----------
 let needsRender=true;
