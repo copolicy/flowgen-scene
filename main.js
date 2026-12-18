@@ -34,7 +34,7 @@ const P = {
   colorLead: 0.35, shapeLead: 0.4, bgName:'White', lineName:'Black', shadeName:'Lavender',
   ghosts: 0.06,
   avoid: true,
-  construction: 25, constOcclude: true, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
+  construction: 25, constOcclude: true, outline: true, outlineWidth: 2, outlineColor: '#2b2d4e',
   constructionWeight: 0.3, fineWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
   toneSteps: 2,
@@ -434,7 +434,7 @@ const compMat=new THREE.ShaderMaterial({
      float k=clamp(pow(uRef/max(z,0.01),uFall),0.3,1.8);
      float L=0.0;
      L=max(L, sil(vUv, max(uSil*uScale*k,0.5)));
-     if(uEdgeOn>0.5) L=max(L, crease(vUv, max(uEdge*uScale*k,0.5)));
+     if(uEdgeOn>0.5) L=max(L, crease(vUv, max(uEdge*uScale*k,0.5))*clamp(uEdge/0.25,0.08,1.0));
      if(uWireOn>0.5) L=max(L, wire(vUv, max(uWire*uScale*k-0.5,0.0))*0.95*clamp(uWire/0.25,0.08,1.0));
      float O=texture2D(tOver,vUv).r; float ro=max(uOver*uScale-0.5,0.0); if(ro>0.01){ for(int i=0;i<6;i++){ float a=float(i)*1.0472; O=max(O,texture2D(tOver,vUv+vec2(cos(a),sin(a))*ro/uRes).r);} }
      L=max(L,O*0.85*clamp(uOver/0.25,0.08,1.0));
@@ -493,9 +493,9 @@ function renderPipeline(scale=1){
   wireMat.depthTest=!!P.constOcclude; constMat.depthTest=!!P.constOcclude; renderer.setRenderTarget(rtOver); renderer.clear(); renderer.render(scene,camera); wireMat.depthTest=true; constMat.depthTest=true;
   for(const l of [...ghostLines,...constLines]) l.visible=false; for(const m of meshes){ m.visible=true; m.material=colorMat; }
   // composite
-  const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=P.depthFalloff; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.fineWeight; u.uRes.value.set(IW,IH);
-  u.uSil.value=P.silhouette; u.uEdge.value=P.edgeWeight; u.uEdgeOn.value=P.interiorEdges?1:0; u.uWire.value=P.fineWeight; u.uWireOn.value=P.structure?1:0;
-  u.uLine.value.set(P.line); u.uOutline.value=P.outline?P.outlineWidth*scale*SS:0; u.uOutCol.value.set(P.line); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
+  const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=0.0; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.fineWeight; u.uRes.value.set(IW,IH);
+  u.uSil.value=P.silhouette; u.uEdge.value=P.fineWeight; u.uEdgeOn.value=P.interiorEdges?1:0; u.uWire.value=P.fineWeight; u.uWireOn.value=P.structure?1:0;
+  u.uLine.value.set(P.line); u.uOutline.value=P.outlineWidth>0?P.outlineWidth*scale*SS:0; u.uOutCol.value.set(P.line); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
   quad.material=compMat; renderer.setRenderTarget(rtComp); renderer.render(postScene,postCam);
   downMat.uniforms.tSrc.value=rtComp.texture; downMat.uniforms.uSrcRes.value.set(IW,IH); downMat.uniforms.uSS.value=SS;
   quad.material=downMat; renderer.setRenderTarget(null); renderer.setViewport(0,0,W,H); renderer.render(postScene,postCam);
@@ -551,15 +551,14 @@ fC.add(P,'shadeName',cNames).name('shade / side color').onChange(()=>{applyPalet
 sortList(fC, COLORS, c=>c.name, c=>c.hex, buildAll);
 fC.add(P,'toneSteps',1,5,1).name('tone steps').onChange(()=>needsRender=true);
 const fL=gui.addFolder('Lines');
-fL.add(P,'silhouette',0,3,0.05).name('silhouette weight').onChange(()=>needsRender=true);
-fL.add(P,'depthFalloff',0,1,0.05).name('thinner with distance').onChange(()=>needsRender=true);
-fL.add(P,'ghosts',0,0.15,0.005).name('wireframe-only objects').onFinishChange(buildAll);
+fL.add(P,'silhouette',0,3,0.05).name('border weight').onChange(()=>needsRender=true);
+fL.add(P,'outlineWidth',0,40,0.5).name('silhouette weight').onChange(()=>needsRender=true);
+fL.add(P,'fineWeight',0.02,1,0.01).name('structure weight').onChange(()=>needsRender=true);
+fL.add(P,'ghosts',0,0.15,0.005).name('wireframe objects').onFinishChange(buildAll);
 fL.add(P,'construction',0,60,1).name('construction lines').onFinishChange(buildAll);
 fL.add(P,'constOcclude').name('construction lines behind objects').onChange(()=>needsRender=true);
-fL.add(P,'outline').name('silhouette stroke (whole shape)').onChange(()=>needsRender=true);
-fL.add(P,'outlineWidth',0,40,0.5).name('silhouette stroke width').onChange(()=>needsRender=true);
-fL.add(P,'structure').name('interior structure lines').onChange(()=>needsRender=true);
-fL.add(P,'fineWeight',0.02,1,0.01).name('construction + structure weight').onChange(()=>needsRender=true);
+fL.add(P,'structure').name('interior structure').onChange(()=>needsRender=true);
+fL.add(P,'interiorEdges').name('defined edges').onChange(()=>needsRender=true);
 const fCam=gui.addFolder('Camera');
 let _lastFov=P.fov;
 fCam.add(P,'fov',10,120,1).name('perspective (FOV)').onChange(v=>{ const k=dollyFor(v)/dollyFor(_lastFov); _lastFov=v; camera.position.sub(controls.target).multiplyScalar(k).add(controls.target); camera.fov=v; camera.updateProjectionMatrix(); controls.update(); needsRender=true;});
