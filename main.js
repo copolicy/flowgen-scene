@@ -34,13 +34,13 @@ const P = {
   colorLead: 0.35, shapeLead: 0.4, bgName:'White', lineName:'Black', shadeName:'Lavender',
   ghosts: 0.06,
   avoid: true,
-  construction: 25, constOcclude: false, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
+  construction: 25, constOcclude: true, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
   constructionWeight: 0.3, fineWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
-  toneSteps: 3,
+  toneSteps: 2,
   silhouette: 1.4,
   depthFalloff: 0,
-  interiorEdges: true,
+  interiorEdges: false,
   edgeWeight: 0.5,
   structure: true,
   structureWeight: 0.5,
@@ -50,8 +50,8 @@ const P = {
   exportScale: 2,
   aspect: '4:5',
 };
-function applyPalette(){ P.bg=hexOf(P.bgName); P.line=hexOf(P.lineName); P.shade=hexOf(P.shadeName); }
-applyPalette();
+function applyPalette(){ P.bg=hexOf(P.bgName); P.shade=hexOf(P.shadeName); }
+applyPalette(); P.line=hexOf(P.lineName);
 
 // ---------- rng ----------
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -129,7 +129,7 @@ const colorMat = new THREE.ShaderMaterial({
      float d = clamp(dot(n, normalize(uLight)),0.0,1.0);
      float facing = clamp(dot(n, normalize(-vViewPos)),0.0,1.0);
      float l = 0.55*d + 0.45*facing;
-     float s = clamp(floor(l*uSteps)/max(uSteps-1.0,1.0),0.0,1.0);
+     float s = uSteps<1.5 ? 1.0 : clamp(floor(l*uSteps)/max(uSteps-1.0,1.0),0.0,1.0);
      vec3 deep1 = vCol*mix(vec3(1.0),vCol,0.30); vec3 deep2 = vCol*mix(vec3(1.0),vCol,0.75)*0.93;
      vec3 c = s>0.99 ? vCol : (s>0.01 ? deep1 : mix(deep2, uShade, 0.18));
      gl_FragColor = vec4(c,1.0);
@@ -539,25 +539,20 @@ const fS=gui.addFolder('Scene');
 fS.add(P,'seed',0,99999,1).onChange(buildAll);
 fS.add({r:()=>{P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();}},'r').name('🎲 Randomize');
 fS.add(P,'layout',['Structures','Burst']).onChange(buildAll);
-fS.add(P,'count',20,4000,10).name('density (count)').onFinishChange(buildAll);
+fS.add(P,'count',5,800,5).name('density (count)').onFinishChange(buildAll);
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
-fS.add(P,'avoid').name('small objects avoid overlaps').onChange(buildAll);
 const fT=gui.addFolder('Shapes');
-fT.add(P,'shapeLead',0,1,0.05).name('first shape prominence').onFinishChange(buildAll);
 sortList(fT, SHAPES, s=>s.key, null, buildAll);
 const fC=gui.addFolder('Color');
 const cNames=COLORS.map(c=>c.name);
 fC.add(P,'bgName',cNames).name('background').onChange(()=>{applyPalette(); needsRender=true;});
-fC.add(P,'lineName',cNames).name('line color').onChange(()=>{applyPalette(); needsRender=true;});
+fC.addColor(P,'line').name('line color (hex)').onChange(()=>needsRender=true);
 fC.add(P,'shadeName',cNames).name('shade / side color').onChange(()=>{applyPalette(); needsRender=true;});
-fC.add(P,'colorLead',0,1,0.05).name('first color prominence').onFinishChange(buildAll);
 sortList(fC, COLORS, c=>c.name, c=>c.hex, buildAll);
-fC.add(P,'toneSteps',2,5,1).name('tone steps').onChange(()=>needsRender=true);
+fC.add(P,'toneSteps',1,5,1).name('tone steps').onChange(()=>needsRender=true);
 const fL=gui.addFolder('Lines');
 fL.add(P,'silhouette',0,3,0.05).name('silhouette weight').onChange(()=>needsRender=true);
 fL.add(P,'depthFalloff',0,1,0.05).name('thinner with distance').onChange(()=>needsRender=true);
-fL.add(P,'interiorEdges').name('hard edges').onChange(()=>needsRender=true);
-fL.add(P,'edgeWeight',0,1,0.05).name('hard edge weight').onChange(()=>needsRender=true);
 fL.add(P,'ghosts',0,0.15,0.005).name('wireframe-only objects').onFinishChange(buildAll);
 fL.add(P,'construction',0,60,1).name('construction lines').onFinishChange(buildAll);
 fL.add(P,'constOcclude').name('construction lines behind objects').onChange(()=>needsRender=true);
