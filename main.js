@@ -35,7 +35,7 @@ const P = {
   ghosts: 0.06,
   avoid: true,
   construction: 25, constOcclude: false, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
-  constructionWeight: 0.3,
+  constructionWeight: 0.3, fineWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
   toneSteps: 3,
   silhouette: 1.4,
@@ -100,7 +100,7 @@ const defs={
   cubes: boxGeo(1,1,1),
   planes: boxGeo(1.4,1.0,0.04),
   cylinders: prism(12,0.5,1.2),
-  discs: prism(24,0.75,0.12),
+  discs: prism(14,0.75,0.12),
   spheres: wireOf(new THREE.IcosahedronGeometry(0.6,1)),
   rods: prism(6,0.06,6),
   rings: wireOf(new THREE.TorusGeometry(0.6,0.12,6,20)),
@@ -435,9 +435,9 @@ const compMat=new THREE.ShaderMaterial({
      float L=0.0;
      L=max(L, sil(vUv, max(uSil*uScale*k,0.5)));
      if(uEdgeOn>0.5) L=max(L, crease(vUv, max(uEdge*uScale*k,0.5)));
-     if(uWireOn>0.5) L=max(L, wire(vUv, max(uWire*uScale*k-0.5,0.0))*0.95);
+     if(uWireOn>0.5) L=max(L, wire(vUv, max(uWire*uScale*k-0.5,0.0))*0.95*clamp(uWire/0.25,0.08,1.0));
      float O=texture2D(tOver,vUv).r; float ro=max(uOver*uScale-0.5,0.0); if(ro>0.01){ for(int i=0;i<6;i++){ float a=float(i)*1.0472; O=max(O,texture2D(tOver,vUv+vec2(cos(a),sin(a))*ro/uRes).r);} }
-     L=max(L,O*0.85);
+     L=max(L,O*0.85*clamp(uOver/0.25,0.08,1.0));
      vec3 outc=mix(col,uLine,L);
      if(uOutline>0.5 && idAt(vUv)<0.5){ float hit=0.0;
        for(int ri=1;ri<=4;ri++){ float rr=uOutline*float(ri)/4.0; for(int i=0;i<32;i++){ float a=float(i)/32.0*6.2831853; if(idAt(vUv+vec2(cos(a),sin(a))*rr/uRes)>0.5){hit=1.0;break;} } if(hit>0.5) break; }
@@ -490,12 +490,12 @@ function renderPipeline(scale=1){
   for(const l of wires) l.visible=false;
   if(P.constOcclude){ for(const m of meshes){ m.visible=true; m.material=depthOnlyMat; } } else { for(const m of meshes) m.visible=false; }
   for(const l of [...ghostLines,...constLines]) l.visible=true;
-  wireMat.depthTest=false; constMat.depthTest=!!P.constOcclude; renderer.setRenderTarget(rtOver); renderer.clear(); renderer.render(scene,camera); wireMat.depthTest=true; constMat.depthTest=true;
+  wireMat.depthTest=!!P.constOcclude; constMat.depthTest=!!P.constOcclude; renderer.setRenderTarget(rtOver); renderer.clear(); renderer.render(scene,camera); wireMat.depthTest=true; constMat.depthTest=true;
   for(const l of [...ghostLines,...constLines]) l.visible=false; for(const m of meshes){ m.visible=true; m.material=colorMat; }
   // composite
-  const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=P.depthFalloff; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.constructionWeight; u.uRes.value.set(IW,IH);
-  u.uSil.value=P.silhouette; u.uEdge.value=P.edgeWeight; u.uEdgeOn.value=P.interiorEdges?1:0; u.uWire.value=P.structureWeight; u.uWireOn.value=P.structure?1:0;
-  u.uLine.value.set(P.line); u.uOutline.value=P.outline?P.outlineWidth*scale*SS:0; u.uOutCol.value.set(P.outlineColor); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
+  const u=compMat.uniforms; u.tCol.value=rtColor.texture; u.tDepth.value=rtId.depthTexture; u.uNear.value=camera.near; u.uFar.value=camera.far; u.uRef.value=camera.position.distanceTo(controls.target); u.uFall.value=P.depthFalloff; u.tId.value=rtId.texture; u.tWire.value=rtWire.texture; u.tOver.value=rtOver.texture; u.uOver.value=P.fineWeight; u.uRes.value.set(IW,IH);
+  u.uSil.value=P.silhouette; u.uEdge.value=P.edgeWeight; u.uEdgeOn.value=P.interiorEdges?1:0; u.uWire.value=P.fineWeight; u.uWireOn.value=P.structure?1:0;
+  u.uLine.value.set(P.line); u.uOutline.value=P.outline?P.outlineWidth*scale*SS:0; u.uOutCol.value.set(P.line); u.uBg.value.copy(bg); u.uScale.value=scale*SS*0.5;
   quad.material=compMat; renderer.setRenderTarget(rtComp); renderer.render(postScene,postCam);
   downMat.uniforms.tSrc.value=rtComp.texture; downMat.uniforms.uSrcRes.value.set(IW,IH); downMat.uniforms.uSS.value=SS;
   quad.material=downMat; renderer.setRenderTarget(null); renderer.setViewport(0,0,W,H); renderer.render(postScene,postCam);
@@ -540,8 +540,6 @@ fS.add(P,'seed',0,99999,1).onChange(buildAll);
 fS.add({r:()=>{P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll();}},'r').name('🎲 Randomize');
 fS.add(P,'layout',['Structures','Burst']).onChange(buildAll);
 fS.add(P,'count',20,4000,10).name('density (count)').onFinishChange(buildAll);
-fS.add(P,'sizeMin',0.05,2,0.01).name('min size').onFinishChange(buildAll);
-fS.add(P,'sizeRange',1,40,0.5).name('size range (max ÷ min)').onFinishChange(buildAll);
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
 fS.add(P,'avoid').name('small objects avoid overlaps').onChange(buildAll);
 const fT=gui.addFolder('Shapes');
@@ -565,10 +563,8 @@ fL.add(P,'construction',0,60,1).name('construction lines').onFinishChange(buildA
 fL.add(P,'constOcclude').name('construction lines behind objects').onChange(()=>needsRender=true);
 fL.add(P,'outline').name('silhouette stroke (whole shape)').onChange(()=>needsRender=true);
 fL.add(P,'outlineWidth',0,40,0.5).name('silhouette stroke width').onChange(()=>needsRender=true);
-fL.addColor(P,'outlineColor').name('silhouette stroke colour').onChange(()=>needsRender=true);
-fL.add(P,'constructionWeight',0,1,0.05).name('overlay line weight').onChange(()=>needsRender=true);
 fL.add(P,'structure').name('interior structure lines').onChange(()=>needsRender=true);
-fL.add(P,'structureWeight',0,1,0.05).name('structure weight').onChange(()=>needsRender=true);
+fL.add(P,'fineWeight',0.02,1,0.01).name('construction + structure weight').onChange(()=>needsRender=true);
 const fCam=gui.addFolder('Camera');
 let _lastFov=P.fov;
 fCam.add(P,'fov',10,120,1).name('perspective (FOV)').onChange(v=>{ const k=dollyFor(v)/dollyFor(_lastFov); _lastFov=v; camera.position.sub(controls.target).multiplyScalar(k).add(controls.target); camera.fov=v; camera.updateProjectionMatrix(); controls.update(); needsRender=true;});
