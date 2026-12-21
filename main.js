@@ -5,14 +5,14 @@ import GUI from './lib/lil-gui.esm.js';
 // ---------- params ----------
 // Single FlowGen palette (Figma FlowGen | Internal frame "85" 675:4744, 12/21). Order = prominence (first = most used).
 const COLORS = [
-  {name:'Blue',       hex:'#4587FF', on:true},
-  {name:'Pink',       hex:'#F05574', on:true},
-  {name:'Yellow',     hex:'#F9EB32', on:true},
-  {name:'Lavender',   hex:'#A093BA', on:true},
   {name:'Light Blue', hex:'#A5C1DD', on:true},
+  {name:'Lavender',   hex:'#A093BA', on:true},
+  {name:'Pink',       hex:'#F05574', on:true},
   {name:'Olive',      hex:'#6E823C', on:true},
-  {name:'Grey',       hex:'#E2E6D8', on:true},
+  {name:'Yellow',     hex:'#F9EB32', on:true},
+  {name:'Blue',       hex:'#4587FF', on:true},
   {name:'White',      hex:'#FFFFFF', on:true},
+  {name:'Grey',       hex:'#E2E6D8', on:true},
   {name:'Black',      hex:'#000000', on:false},
 ];
 const SHAPES = [
@@ -34,7 +34,7 @@ const P = {
   colorLead: 0.35, shapeLead: 0.4, bgName:'White', lineName:'Black', shadeName:'Lavender',
   ghosts: 0.06,
   avoid: true,
-  construction: 25, constOcclude: true, outline: true, outlineWidth: 2, outlineColor: '#2b2d4e',
+  construction: 15, constOcclude: true, outline: true, outlineWidth: 2, outlineColor: '#2b2d4e',
   constructionWeight: 0.3, fineWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
   toneSteps: 1,
@@ -44,7 +44,7 @@ const P = {
   edgeWeight: 0.5,
   structure: true,
   structureWeight: 0.5,
-  fov: 40,
+  fov: 70,
   fisheye: 0,
   quality: 2,
   exportScale: 2,
