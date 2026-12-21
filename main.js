@@ -3,17 +3,17 @@ import { OrbitControls } from './lib/OrbitControls.js';
 import GUI from './lib/lil-gui.esm.js';
 
 // ---------- params ----------
-// Single FlowGen palette (Figma "Color Study" 608:7140). Order = prominence (first = most used).
+// Single FlowGen palette (Figma FlowGen | Internal frame "85" 675:4744, 12/21). Order = prominence (first = most used).
 const COLORS = [
-  {name:'Red',      hex:'#FA4B23', on:true},
-  {name:'Yellow',   hex:'#F9EB32', on:true},
-  {name:'Blue',     hex:'#A5C1DD', on:true},
-  {name:'Lavender', hex:'#A093BA', on:true},
-  {name:'Green',    hex:'#60A554', on:true},
-  {name:'Olive',    hex:'#82783C', on:true},
-  {name:'Grey',     hex:'#E3E6D8', on:true},
-  {name:'White',    hex:'#FFFFFF', on:true},
-  {name:'Black',    hex:'#000000', on:false},
+  {name:'Blue',       hex:'#4587FF', on:true},
+  {name:'Pink',       hex:'#F05574', on:true},
+  {name:'Yellow',     hex:'#F9EB32', on:true},
+  {name:'Lavender',   hex:'#A093BA', on:true},
+  {name:'Light Blue', hex:'#A5C1DD', on:true},
+  {name:'Olive',      hex:'#6E823C', on:true},
+  {name:'Grey',       hex:'#E2E6D8', on:true},
+  {name:'White',      hex:'#FFFFFF', on:true},
+  {name:'Black',      hex:'#000000', on:false},
 ];
 const SHAPES = [
   {key:'cubes',on:true},{key:'cylinders',on:true},{key:'planes',on:true},{key:'rods',on:true},
