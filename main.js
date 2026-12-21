@@ -522,8 +522,15 @@ function sortList(folder, list, label, swatch, onChange){
   let dragI=-1;
   const render=()=>{ ul.innerHTML='';
     list.forEach((it,i)=>{ const row=document.createElement('div'); row.className='slrow'+(it.on?'':' off'); row.draggable=true;
-      row.innerHTML=`<span class="slh">⋮⋮</span><input type="checkbox" ${it.on?'checked':''}>${swatch?`<span class="slsw" style="background:${swatch(it)}"></span>`:''}<span class="sll">${i+1}. ${label(it)}</span><button class="slb" data-d="-1">↑</button><button class="slb" data-d="1">↓</button>`;
-      row.querySelector('input').onchange=e=>{ it.on=e.target.checked; render(); onChange(); };
+      row.innerHTML=`<span class="slh">⋮⋮</span><input type="checkbox" ${it.on?'checked':''}>${swatch?`<input type="color" class="slsw" value="${swatch(it)}" title="pick colour">`:''}<span class="sll">${i+1}. ${label(it)}</span>${swatch?`<input type="text" class="slhex" value="${swatch(it).replace('#','').toUpperCase()}" maxlength="7" spellcheck="false" title="hex code">`:''}<button class="slb" data-d="-1">↑</button><button class="slb" data-d="1">↓</button>`;
+      row.querySelector('input[type=checkbox]').onchange=e=>{ it.on=e.target.checked; render(); onChange(); };
+      if(swatch){ const setHex=h=>{ it.hex='#'+h.toUpperCase(); if(typeof applyPalette==='function') applyPalette(); render(); onChange(); };
+        const sw=row.querySelector('.slsw'), hx=row.querySelector('.slhex');
+        sw.oninput=e=>{ hx.value=e.target.value.slice(1).toUpperCase(); };
+        sw.onchange=e=>setHex(e.target.value.slice(1));
+        hx.onkeydown=e=>{ e.stopPropagation(); if(e.key==='Enter') hx.blur(); };
+        hx.onchange=()=>{ const v=hx.value.trim().replace(/^#/,''); const ok=/^[0-9a-fA-F]{6}$/.test(v)||/^[0-9a-fA-F]{3}$/.test(v); if(!ok){ hx.value=it.hex.slice(1); return; } setHex(v.length===3?v.split('').map(c=>c+c).join(''):v); };
+        [sw,hx].forEach(el=>{ el.onfocus=()=>row.draggable=false; el.onblur=()=>row.draggable=true; el.onmousedown=e=>e.stopPropagation(); }); }
       row.querySelectorAll('.slb').forEach(b=>b.onclick=()=>{ const j=i+(+b.dataset.d); if(j<0||j>=list.length) return; [list[i],list[j]]=[list[j],list[i]]; render(); onChange(); });
       row.ondragstart=e=>{ dragI=i; row.classList.add('drag'); e.dataTransfer.effectAllowed='move'; };
       row.ondragend=()=>row.classList.remove('drag');
