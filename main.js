@@ -31,7 +31,7 @@ const P = {
   sizeMin: 1.0,
   sizeRange: 8,       // max/min ratio
   spread: 1.0,
-  colorLead: 0.35, shapeLead: 0.4, bgName:'White', lineName:'Black', shadeName:'Lavender',
+  colorLead: 0.35, shapeLead: 0.4, bgName:'Grey', lineName:'Black', shadeName:'Lavender',
   ghosts: 0.06,
   avoid: true,
   construction: 15, constOcclude: true, outline: true, outlineWidth: 2, outlineColor: '#2b2d4e',
