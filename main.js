@@ -37,7 +37,7 @@ const P = {
   construction: 25, constOcclude: true, outline: true, outlineWidth: 2, outlineColor: '#2b2d4e',
   constructionWeight: 0.3, fineWeight: 0.3,
   bg:'', line:'', shade:'', f1:'', f2:'', f3:'', f4:'', f5:'', f6:'',
-  toneSteps: 2,
+  toneSteps: 1,
   silhouette: 1.4,
   depthFalloff: 0,
   interiorEdges: false,
