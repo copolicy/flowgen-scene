@@ -549,13 +549,13 @@ fS.add(P,'layout',['Structures','Burst']).onChange(buildAll);
 fS.add(P,'count',5,800,5).name('density (count)').onFinishChange(buildAll);
 fS.add(P,'spread',0.3,2.5,0.05).onFinishChange(buildAll);
 const fT=gui.addFolder('Shapes');
-sortList(fT, SHAPES, s=>s.key, null, buildAll);
+const shapeSL=sortList(fT, SHAPES, s=>s.key, null, buildAll);
 const fC=gui.addFolder('Color');
 const cNames=COLORS.map(c=>c.name);
 fC.add(P,'bgName',cNames).name('background').onChange(()=>{applyPalette(); needsRender=true;});
 fC.addColor(P,'line').name('line color (hex)').onChange(()=>needsRender=true);
 fC.add(P,'shadeName',cNames).name('shade / side color').onChange(()=>{applyPalette(); needsRender=true;});
-sortList(fC, COLORS, c=>c.name, c=>c.hex, buildAll);
+const colorSL=sortList(fC, COLORS, c=>c.name, c=>c.hex, buildAll);
 fC.add(P,'toneSteps',1,5,1).name('tone steps').onChange(()=>needsRender=true);
 const fL=gui.addFolder('Lines');
 fL.add(P,'silhouette',0,3,0.05).name('border weight').onChange(()=>needsRender=true);
@@ -571,6 +571,35 @@ let _lastFov=P.fov;
 fCam.add(P,'fov',10,120,1).name('perspective (FOV)').onChange(v=>{ const k=dollyFor(v)/dollyFor(_lastFov); _lastFov=v; camera.position.sub(controls.target).multiplyScalar(k).add(controls.target); camera.fov=v; camera.updateProjectionMatrix(); controls.update(); needsRender=true;});
 fCam.add(P,'aspect',['1:1','4:5','3:4','16:9','9:16']).onChange(fit);
 fCam.add({reset:()=>{camera.position.copy(CAM0).multiplyScalar(dollyFor(P.fov));controls.target.set(0,0,0);controls.update();}},'reset').name('reset view');
+
+// ---------- presets (built-in + saved in this browser) ----------
+const PRESET_KEYS=['seed','layout','count','spread','bgName','line','shadeName','toneSteps','silhouette','outlineWidth','fineWeight','ghosts','construction','constOcclude','structure','interiorEdges','fov','aspect'];
+const BUILTIN_PRESETS={
+  'Elliana · 12/21':{P:{seed:78870,layout:'Structures',count:325,spread:0.65,bgName:'Olive',line:'#000000',shadeName:'Lavender',toneSteps:1,silhouette:0.75,outlineWidth:0,fineWeight:0.1,ghosts:0.02,construction:20,constOcclude:true,structure:true,interiorEdges:true},
+    colors:[['Lavender','#E2E6D8',1],['Olive','#E2E6D8',1],['Light Blue','#FFFFFF',1],['Pink','#FFD52B',1],['Grey','#4587FF',1],['Yellow','#A5C1DD',1],['Black','#F05574',1],['Blue','#A093BA',1],['White','#B5F09E',1]],
+    shapes:[['cubes',1],['cylinders',1],['planes',1],['rods',1],['discs',1],['spheres',1],['rings',0]]},
+};
+const loadSaved=()=>{ try{ return JSON.parse(localStorage.getItem('fgscene_presets')||'{}'); }catch(e){ return {}; } };
+function snapshot(){ const o={P:{}}; PRESET_KEYS.forEach(k=>o.P[k]=P[k]); o.colors=COLORS.map(c=>[c.name,c.hex,c.on?1:0]); o.shapes=SHAPES.map(s=>[s.key,s.on?1:0]);
+  o.cam={pos:camera.position.toArray(),target:controls.target.toArray()}; return o; }
+function applyPreset(o){ if(!o) return;
+  Object.assign(P,o.P||{});
+  if(o.colors){ const by=Object.fromEntries(COLORS.map(c=>[c.name,c])); const next=o.colors.map(([n,h,on])=>{ const c=by[n]||{name:n}; c.hex=h; c.on=!!on; return c; }); COLORS.forEach(c=>{ if(!next.includes(c)) next.push(c); }); COLORS.splice(0,COLORS.length,...next); }
+  if(o.shapes){ const by=Object.fromEntries(SHAPES.map(s=>[s.key,s])); const next=o.shapes.filter(([k])=>by[k]).map(([k,on])=>{ by[k].on=!!on; return by[k]; }); SHAPES.forEach(s=>{ if(!next.includes(s)) next.push(s); }); SHAPES.splice(0,SHAPES.length,...next); }
+  applyPalette(); shapeSL.render(); colorSL.render();
+  camera.fov=P.fov; _lastFov=P.fov; camera.updateProjectionMatrix();
+  if(o.cam){ camera.position.fromArray(o.cam.pos); controls.target.fromArray(o.cam.target); controls.update(); }
+  gui.controllersRecursive().forEach(c=>c.updateDisplay()); fit(); buildAll(); }
+const fPre=gui.addFolder('Presets');
+const preState={name:''};
+let preCtl;
+function presetNames(){ return [...Object.keys(BUILTIN_PRESETS),...Object.keys(loadSaved())]; }
+function rebuildPresetCtl(sel){ if(preCtl) preCtl.destroy(); preState.name=sel||preState.name||''; preCtl=fPre.add(preState,'name',['',...presetNames()]).name('load preset').onChange(n=>{ if(!n) return; applyPreset(BUILTIN_PRESETS[n]||loadSaved()[n]); }); fPre.$children.prepend(preCtl.domElement); }
+fPre.add({save:()=>{ const n=prompt('Name this preset:', 'My preset'); if(!n) return; const all=loadSaved(); all[n]=snapshot(); localStorage.setItem('fgscene_presets',JSON.stringify(all)); rebuildPresetCtl(n); }},'save').name('💾 Save current as preset');
+fPre.add({del:()=>{ const n=preState.name; if(!n||BUILTIN_PRESETS[n]){ alert('Pick one of your saved presets first (built-in ones can’t be deleted).'); return; } const all=loadSaved(); delete all[n]; localStorage.setItem('fgscene_presets',JSON.stringify(all)); rebuildPresetCtl(''); }},'del').name('Delete selected preset');
+fPre.add({copy:()=>{ navigator.clipboard.writeText(JSON.stringify(snapshot())); alert('Settings copied. Paste them to share.'); }},'copy').name('Copy settings (to share)');
+rebuildPresetCtl('');
+gui.$children.prepend(fPre.domElement);
 const fE=gui.addFolder('Export');
 fE.add(P,'exportScale',1,6,1).name('export scale (×)');
 fE.add(P,'quality',1,4,1).name('smoothness (supersample)').onChange(fit);
@@ -582,7 +611,7 @@ function exportPNG(){
   renderer.domElement.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`flowgen-scene_${P.layout}_seed${P.seed}_${w0*s}x${h0*s}.png`; a.click(); setSize(w0,h0); fit(); });
 }
 window.addEventListener('keydown',e=>{ if(e.key==='r'||e.key==='R'){ P.seed=Math.floor(Math.random()*99999); gui.controllersRecursive().forEach(c=>c.updateDisplay()); buildAll(); }});
-window.__scene=scene; window.__P=P; window.__COLORS=COLORS; window.__SHAPES=SHAPES; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit;
+window.__scene=scene; window.__P=P; window.__COLORS=COLORS; window.__SHAPES=SHAPES; window.__export=exportPNG; window.__build=buildAll; window.__fit=fit; window.__applyPreset=applyPreset; window.__presets=BUILTIN_PRESETS;
 
 // ---------- loop ----------
 let needsRender=true;
